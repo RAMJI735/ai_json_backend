@@ -1,0 +1,3 @@
+{
+  "ignore": ["output/*", "output/**/*", "sample.json"]
+}
