@@ -226,20 +226,35 @@ async function resolvePageLocator(page, selectorOrText) {
         return page.locator(selectorOrText).first();
     }
 
-    const sidebarHref = await page.evaluate((text) => {
-        const target = text.trim().toLowerCase();
-        const links = Array.from(document.querySelectorAll("#menu-highlighter a"))
-            .filter((a) => {
-                const href = a.getAttribute("href");
-                return href && href !== "#" && href !== "javascript:;";
-            });
-        const exact = links.find((a) => a.textContent.trim().toLowerCase() === target);
-        const partial = exact || links.find((a) => a.textContent.trim().toLowerCase().includes(target));
-        return partial ? partial.getAttribute("href") : null;
+    const sidebarTarget = await page.evaluate((text) => {
+        const target = text.trim().toLowerCase().replace(/\s+/g, " ");
+        const normalize = (a) => {
+            const titleEl = a.querySelector(".title");
+            return (titleEl ? titleEl.textContent : a.textContent).trim().toLowerCase().replace(/\s+/g, " ");
+        };
+
+        const allLinks = Array.from(document.querySelectorAll("#menu-highlighter a"));
+        const exact = allLinks.find((a) => normalize(a) === target);
+        const navLinks = allLinks.filter((a) => {
+            const href = a.getAttribute("href");
+            return href && href !== "#" && href !== "javascript:;";
+        });
+        const match = exact || navLinks.find((a) => normalize(a).includes(target));
+        if (!match) return null;
+
+        const href = match.getAttribute("href");
+        if (href && href !== "#" && href !== "javascript:;") {
+            return { selector: `#menu-highlighter a[href="${href}"]`, isToggle: false };
+        }
+        const topLis = Array.from(document.querySelectorAll("#menu-highlighter > li"));
+        const liIdx = topLis.findIndex((li) => li.contains(match));
+        return liIdx >= 0
+            ? { selector: `#menu-highlighter > li:nth-child(${liIdx + 1}) > a`, isToggle: true }
+            : null;
     }, selectorOrText);
 
-    if (sidebarHref) {
-        return page.locator(`#menu-highlighter a[href="${sidebarHref}"]`).first();
+    if (sidebarTarget?.selector) {
+        return page.locator(sidebarTarget.selector).first();
     }
 
     const exactVisible = page.getByText(selectorOrText, { exact: true }).first();
@@ -252,22 +267,39 @@ async function resolvePageLocator(page, selectorOrText) {
 
 async function clickPageTarget(page, selectorOrText) {
     const locator = await resolvePageLocator(page, selectorOrText);
-    const isInSubmenu = await locator.evaluate((el) => Boolean(el.closest("#menu-highlighter .sub-menu"))).catch(() => false);
-    if (isInSubmenu) {
+    const meta = await locator.evaluate((el) => ({
+        isInSubmenu: Boolean(el.closest("#menu-highlighter .sub-menu")),
+        href: el.getAttribute("href") || "",
+        isSidebarToggle: Boolean(el.closest("#menu-highlighter")) &&
+            (!el.getAttribute("href") || el.getAttribute("href") === "#" || el.getAttribute("href") === "javascript:;"),
+    })).catch(() => ({ isInSubmenu: false, href: "", isSidebarToggle: false }));
+
+    if (meta.isSidebarToggle) {
+        await locator.hover({ timeout: 3000 });
+        await page.waitForTimeout(400);
+        return { locator, activePage: page, hoveredToggle: true };
+    }
+
+    if (meta.isInSubmenu) {
         const parentToggle = locator.locator("xpath=ancestor::li[contains(@class,'nav-item')][last()]/a").first();
         await parentToggle.hover({ timeout: 2000 }).catch(() => { });
         await page.waitForTimeout(250);
     }
+
+    const popupPromise = page.context().waitForEvent("page", { timeout: 1500 }).catch(() => null);
     await locator.click({ force: true, timeout: 4000 });
-    await waitAfterInteraction(page);
-    return locator;
+    const newTab = await popupPromise;
+    const activePage = newTab || page;
+    await waitAfterInteraction(activePage);
+    return { locator, activePage, hoveredToggle: false };
 }
 
-async function buildAgentForPage(page, modelOptions = {}, jobId = null) {
+async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
     const { AIMessage, HumanMessage, SystemMessage, ToolMessage } = await import("@langchain/core/messages");
     const { tool } = await import("@langchain/core/tools");
     const { z } = await import("zod");
 
+    let page = initialPage;
     const exportState = { workflowJson: null, filePath: null };
 
     const selectDropdownOption = async (locator, { value, label }) => {
@@ -347,7 +379,7 @@ async function buildAgentForPage(page, modelOptions = {}, jobId = null) {
                 };
 
                 // 1. Sidebar menu (includes collapsed .title textContent & nested sub-menus)
-                let sidebarMenu = Array.from(document.querySelectorAll("#menu-highlighter > li")).map((li) => {
+                let sidebarMenu = Array.from(document.querySelectorAll("#menu-highlighter > li")).map((li, idx) => {
                     const toggle = li.querySelector(":scope > a");
                     const title = toggle?.querySelector(".title")?.textContent.trim()
                         || toggle?.textContent.replace(/\s+/g, " ").trim()
@@ -362,11 +394,12 @@ async function buildAgentForPage(page, modelOptions = {}, jobId = null) {
                         };
                     });
                     return {
+                        index: idx + 1,
                         menu: title,
                         href,
                         selector: href && href !== "#" && href !== "javascript:;"
                             ? `#menu-highlighter a[href="${href}"]`
-                            : undefined,
+                            : `#menu-highlighter > li:nth-child(${idx + 1}) > a`,
                         subItems: subItems.length ? subItems : undefined,
                     };
                 }).filter((m) => m.menu);
@@ -484,7 +517,11 @@ async function buildAgentForPage(page, modelOptions = {}, jobId = null) {
                 return "Click failed: selector contains placeholder '...'. Pass exact visible/sidebar text (like 'Sign') or copy the full exact selector returned by get_page_elements.";
             }
             try {
-                await clickPageTarget(page, selectorOrText);
+                const { activePage, hoveredToggle } = await clickPageTarget(page, selectorOrText);
+                page = activePage;
+                if (hoveredToggle) {
+                    return `Hovered sidebar menu '${selectorOrText}' to open its submenu | URL: ${page.url()}`;
+                }
                 return `Clicked '${selectorOrText}' | URL: ${page.url()}`;
             } catch (e) {
                 return `Click failed for '${selectorOrText}': ${e.message.split("\n")[0]}`;
@@ -595,8 +632,10 @@ async function buildAgentForPage(page, modelOptions = {}, jobId = null) {
                 permitName,
                 department,
                 desiredPrompt,
-                onProgress: ({ completedChunks, totalChunks, label }) => {
-                    const pct = 50 + Math.round((completedChunks / Math.max(1, totalChunks)) * 45);
+                onProgress: ({ phase, completedChunks, totalChunks, label }) => {
+                    const pct = phase === "backoffice"
+                        ? 95
+                        : 50 + Math.round((completedChunks / Math.max(1, totalChunks)) * 43);
                     setProgress(jobId, pct, label);
                 },
             });
@@ -612,6 +651,7 @@ async function buildAgentForPage(page, modelOptions = {}, jobId = null) {
                 sections: meta.sectionCount,
                 fields: meta.fieldCount,
                 generatedBy: meta.generatedBy,
+                backOfficeIncluded: meta.backOfficeIncluded,
                 workflowDescription: workflowJson.WorkflowDescription,
             });
         },
@@ -650,7 +690,7 @@ async function buildAgentForPage(page, modelOptions = {}, jobId = null) {
         toolArgsHint,
         "1. Always start by calling get_page_elements first and wait for its output before clicking or filling anything.",
         "2. Call ONLY ONE tool per response. Never invent tool names (never call hover_sortText or similar) or abbreviate selectors.",
-        "3. To open a sidebar item or submenu link (e.g. 'Sign'), call click_element with the exact menu text (e.g. 'Sign') or the exact full selector from sidebarMenu.",
+        "3. To open a sidebar submenu item (e.g. 'Other Sign', 'Sign', 'Wall Sign'), check sidebarMenu subItems from get_page_elements and call click_element directly with that exact submenu text (e.g. 'Other Sign') or its exact selector — do NOT click 'Applications' directly because it is a hover parent.",
         "4. On application forms, select cascading site dropdowns (#StrName then #MapBlockLotSelect then #StrNumber) using select_dropdown first, then call get_page_elements again to see auto-filled fields.",
         "5. Use fill_multiple_inputs in batches for text, number, textarea, checkbox ('true'/'false'), and radio fields. Skip readonly fields. Use '999-999-9999' for phone and 'MM/DD/YYYY' for dates.",
         "6. If the user asks to generate/create/export JSON in sample.json structure, navigate to the target form first and then call export_workflow_json.",
@@ -925,11 +965,20 @@ app.get("/models", async (req, res) => {
 
 async function runExportJob(body, jobId) {
     const targetUrl = body.url || "https://permiteyes.online/pembroke/building/buildinghome.php";
-    const { permitName, department, workflowDescription, provider, model: modelName, prompt, useAi = true } = body;
+    const {
+        permitName,
+        department,
+        workflowDescription,
+        provider,
+        model: modelName,
+        prompt,
+        useAi = true,
+        includeBackOffice = true,
+    } = body;
 
     setProgress(jobId, 5, "Opening browser...");
     const context = await getBrowserContext();
-    const page = await context.newPage();
+    let page = await context.newPage();
 
     setProgress(jobId, 15, `Navigating to ${targetUrl}...`);
     await page.goto(targetUrl, {
@@ -942,7 +991,7 @@ async function runExportJob(body, jobId) {
 
     if (permitName) {
         setProgress(jobId, 38, `Opening "${permitName}" form...`);
-        await clickPageTarget(page, permitName);
+        ({ activePage: page } = await clickPageTarget(page, permitName));
     }
 
     let result;
@@ -954,8 +1003,11 @@ async function runExportJob(body, jobId) {
             department,
             workflowDescription,
             desiredPrompt: prompt,
-            onProgress: ({ completedChunks, totalChunks, label }) => {
-                const pct = 50 + Math.round((completedChunks / Math.max(1, totalChunks)) * 45);
+            includeBackOffice,
+            onProgress: ({ phase, completedChunks, totalChunks, label }) => {
+                const pct = phase === "backoffice"
+                    ? 95
+                    : 50 + Math.round((completedChunks / Math.max(1, totalChunks)) * 43);
                 setProgress(jobId, pct, label);
             },
         });
@@ -965,6 +1017,7 @@ async function runExportJob(body, jobId) {
             permitName,
             department,
             workflowDescription,
+            includeBackOffice,
         });
     }
 
