@@ -8,6 +8,12 @@ const DB_MAPPING_BY_NAME = {
     SiteAddress: { DBField: "SiteAddress", DBTable: "application" },
     SiteMBL: { DBField: "MapBlockLot", DBTable: "application" },
     SiteUnitNo: { DBField: "UnitNumber", DBTable: "application" },
+    TenantName: { DBField: "TenantName", DBTable: "commercial" },
+    DumpingSiteLocationNotApplicable: { DBField: "DumpingSiteLocationNotApplicable", DBTable: "commercial" },
+    DumpingSiteLocation: { DBField: "DumpingSiteLocation", DBTable: "commercial" },
+    AuthorizedAgentName: { DBField: "AuthorizedAgentName", DBTable: "commercial" },
+    AuthorizedAgentPhone: { DBField: "AuthorizedAgentPhone", DBTable: "commercial" },
+    AuthorizedAgentEmail: { DBField: "AuthorizedAgentEmail", DBTable: "commercial" },
     PoBoxNumber1: { DBField: "OwnerAddress", DBTable: "application" },
     OwnerName: { DBField: "OwnerName", DBTable: "application" },
     OwnerAddress: { DBField: "OwnerAddress", DBTable: "application" },
@@ -108,6 +114,36 @@ const EXTERNAL_SOURCE_BY_NAME = {
         ExternalDataSourceFieldName: "PARCEL_SEARCH_UNITNUMBER",
         CanEditExternalValue: true,
     },
+    OwnerName: {
+        ExternalDataSourceType: "parcel-search-external-source",
+        ExternalDataSourceActivityName: "Parcel Search",
+        ExternalDataSourceFieldName: "PARCEL_SEARCH_OwnerName",
+        CanEditExternalValue: true,
+    },
+    OwnerAddress: {
+        ExternalDataSourceType: "parcel-search-external-source",
+        ExternalDataSourceActivityName: "Parcel Search",
+        ExternalDataSourceFieldName: "PARCEL_SEARCH_OwnerAddr1",
+        CanEditExternalValue: true,
+    },
+    OwnerCity: {
+        ExternalDataSourceType: "parcel-search-external-source",
+        ExternalDataSourceActivityName: "Parcel Search",
+        ExternalDataSourceFieldName: "PARCEL_SEARCH_OwnerCity",
+        CanEditExternalValue: true,
+    },
+    OwnerState: {
+        ExternalDataSourceType: "parcel-search-external-source",
+        ExternalDataSourceActivityName: "Parcel Search",
+        ExternalDataSourceFieldName: "PARCEL_SEARCH_OwnerState",
+        CanEditExternalValue: true,
+    },
+    OwnerZip: {
+        ExternalDataSourceType: "parcel-search-external-source",
+        ExternalDataSourceActivityName: "Parcel Search",
+        ExternalDataSourceFieldName: "PARCEL_SEARCH_OwnerZip",
+        CanEditExternalValue: true,
+    },
 };
 
 const ADDRESS_PAIR_MERGE = {
@@ -132,6 +168,14 @@ const ADDRESS_PAIR_MERGE = {
     PlanStName: { targetName: "PlanAddress", label: "Planner Address" },
     DesignerStNum: { targetName: "DesignerAddress", label: "Address" },
     DesignerStName: { targetName: "DesignerAddress", label: "Address" },
+    DemStrNum: { targetName: "DemolitionAddress", label: "Demolition Address" },
+    DemStrName: { targetName: "DemolitionAddress", label: "Demolition Address" },
+    AuthorizedAgentStrNum: { targetName: "AuthorizedAddress", label: "Authorized Address" },
+    AuthorizedAgentStrName: { targetName: "AuthorizedAddress", label: "Authorized Address" },
+    RAEStNum: { targetName: "RAEAddress", label: "Address" },
+    RAEStName: { targetName: "RAEAddress", label: "Address" },
+    GeneralContractorStNum: { targetName: "GeneralContractorAddress", label: "Address" },
+    GeneralContractorStName: { targetName: "GeneralContractorAddress", label: "Address" },
 };
 
 const FIELD_RENAME_MAP = {
@@ -145,10 +189,12 @@ const FIELD_RENAME_MAP = {
 };
 
 const SKIP_FIELD_NAMES = new Set([
+    "NoStreet",
     "NoStrName",
     "NoMapBlockLotSelect",
     "NoStrNumber",
     "NoZone",
+    "NoOwnerName",
 ]);
 
 function humanizeFieldName(name) {
@@ -230,9 +276,17 @@ function normalizeSectionTitle(rawTitle) {
     if (lower === "estimated cost") return "Estimated Cost";
     if (lower === "other details") return "Other Details";
     if (lower === "sign information") return "Sign Information";
+    if (lower === "demolition application") return "Demolition Application";
+    if (lower === "property ownership/authorized agent") return "Property Ownership/Authorized Agent";
+    if (lower === "use group and construction type") return "Use Group and Construction Type";
+    if (lower.startsWith("complete this section if existing building")) {
+        return "Complete This Section If Existing Building Undergoing Renovations, Additions And/Or Change In Use";
+    }
+    if (lower === "building height and area") return "Building Height And Area";
+    if (lower.startsWith("structural peer review")) return "Structural Peer Review (780 CMR 110.11)";
     if (lower === "property owner authorization") return "Property Owner Authorization";
     if (lower === "owner's insurance/authorization") return "Owner's Insurance/Authorization";
-    if (lower.startsWith("worker's compensation") || lower.startsWith("workers compensation")) {
+    if (/^worker'?s'?\s+compensation/i.test(lower)) {
         return "Worker's Compensation Insurance Affidavit (M.G.L c. 152 § 25C(6))";
     }
     if (lower === "declaration") return "Declaration";
@@ -324,7 +378,20 @@ async function extractRawFormSections(page) {
         const cleanText = (str) => (str || "").replace(/\s+/g, " ").trim();
 
         const detectPageHeading = () => {
-            const candidates = [
+            try {
+                const permitId = new URL(window.location.href).searchParams.get("PermitId");
+                if (permitId) {
+                    const links = Array.from(document.querySelectorAll('#menu-highlighter a[href*="PermitId="]'));
+                    const match = links.find((a) => (a.getAttribute("href") || "").toLowerCase().includes(permitId.toLowerCase()));
+                    const linkTxt = cleanText(match?.textContent);
+                    if (linkTxt && linkTxt.length < 120) return linkTxt;
+                }
+            } catch {
+                // ignore URL parsing failure in offline HTML tests
+            }
+
+            const mainForm = document.querySelector(".portlet-body form[id], form.form-horizontal[id]");
+            const rawCandidates = [
                 document.querySelector(".portlet-title .caption"),
                 document.querySelector(".page-title"),
                 document.querySelector(".caption-subject"),
@@ -332,12 +399,26 @@ async function extractRawFormSections(page) {
                 document.querySelector("h2"),
                 document.querySelector("h3"),
             ];
-            for (const el of candidates) {
-                const txt = cleanText(el?.textContent);
+            for (const el of rawCandidates) {
+                if (!el) continue;
+                if (el.closest("#DemolitionDiv, #DemolitionModal, .modal, #modelWindow")) continue;
+                if (mainForm && mainForm.contains(el)) continue;
+                const txt = cleanText(el.textContent);
                 if (txt && txt.length < 120) return txt;
+            }
+            if (mainForm?.id) {
+                const humanized = cleanText(mainForm.id.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " "));
+                if (humanized && humanized.length < 120) return humanized;
             }
             return cleanText(document.title);
         };
+
+        const stripNumberPrefix = (str) =>
+            String(str || "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .replace(/^(?:\d+\.\d+\.?|\d{1,2}[.):]|\d{1,2}\s+[-–:])\s*(?=[A-Za-z([])/, "")
+                .trim();
 
         const findAssociatedLabelNode = (el) => {
             if (el.id) {
@@ -384,11 +465,13 @@ async function extractRawFormSections(page) {
         const getColumnScopedLabel = (el) => {
             const labelNode = findAssociatedLabelNode(el);
             if (labelNode) {
+                const isChoice = el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox");
                 if (labelNode.contains(el) && cleanText(labelNode.textContent).length > 100) {
                     return "";
                 }
-                const txt = cleanText(labelNode.textContent).replace(/\*/g, "").trim();
-                if (txt && txt.length < 120) return txt;
+                const txt = stripNumberPrefix(cleanText(labelNode.textContent).replace(/\*/g, ""));
+                const maxLen = isChoice ? 350 : 120;
+                if (txt && txt.length < maxLen) return txt;
             }
             const placeholder = cleanText(el.getAttribute("placeholder"));
             if (placeholder && !/^enter\b/i.test(placeholder)) return placeholder;
@@ -422,6 +505,69 @@ async function extractRawFormSections(page) {
             return false;
         };
 
+        // Parse inline jQuery show/hide handlers into targetId -> [{ Field, Operator, Value }]
+        const scriptTargetConditions = new Map();
+        try {
+            const fullScriptText = Array.from(document.querySelectorAll("script:not([src])"))
+                .map((s) => (s.textContent || "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""))
+                .join("\n");
+            const handlerRe = /\$\(["']([^"']+)["']\)\.(?:on\(["'](?:change|click)["']\s*,\s*|change\(|click\()function\s*\(\)\s*\{([\s\S]{1,1400}?)\n\s*\}\);/g;
+            let hm;
+            while ((hm = handlerRe.exec(fullScriptText)) !== null) {
+                const triggerSel = hm[1].trim();
+                const body = hm[2];
+                const nameMatch = triggerSel.match(/name\s*=\s*["']?([a-zA-Z0-9_]+)["']?/);
+                const idMatch = triggerSel.match(/^#([a-zA-Z0-9_-]+)$/);
+                const triggerEl = nameMatch
+                    ? document.querySelector(`[name="${CSS.escape(nameMatch[1])}"]`)
+                    : idMatch
+                    ? document.getElementById(idMatch[1])
+                    : null;
+                if (!triggerEl) continue;
+                const triggerField = (triggerEl.name || triggerEl.id || "").replace(/\[\]$/, "");
+                if (!triggerField) continue;
+
+                const isNotAppTrigger = /NotApp|NotApplicable|Uncheck/i.test(triggerField) || /NotApp|NotApplicable/i.test(triggerSel);
+                const condExpr = (() => {
+                    if (isNotAppTrigger) {
+                        return [{ Field: triggerField, Operator: "NOT_EXISTS", Value: "" }];
+                    }
+                    if (/checked/.test(body) && /!checked|prop\(["']checked["']\)\s*==\s*false/.test(body)) {
+                        return [{ Field: triggerField, Operator: "EXISTS", Value: "" }];
+                    }
+                    const eqMatch = body.match(/(?:val\(\)|\$this)\s*==\s*["']([^"']+)["']/);
+                    if (eqMatch) {
+                        return [{ Field: triggerField, Operator: "IS", Value: eqMatch[1] }];
+                    }
+                    if ((triggerEl.type || "").toLowerCase() === "checkbox") {
+                        return [{ Field: triggerField, Operator: "EXISTS", Value: "" }];
+                    }
+                    return null;
+                })();
+                if (!condExpr) continue;
+
+                const showActionRe = /\$\(["']#([a-zA-Z0-9_-]+)["']\)\.(?:removeClass\(["']display-none["']\)|show\(|css\(["']visibility["'],\s*["']visible["']\))/g;
+                const hideIfCheckedRe = /is\(["']:checked["']\)\s*\)\s*\{[\s\S]{0,400}?\$\(["']#([a-zA-Z0-9_-]+)["']\)\.(?:hide\(|addClass\(["']display-none["']\))/g;
+                let tm;
+                while ((tm = showActionRe.exec(body)) !== null) {
+                    const targetId = tm[1];
+                    if (!isNotAppTrigger && !scriptTargetConditions.has(targetId)) {
+                        scriptTargetConditions.set(targetId, condExpr);
+                    }
+                }
+                if (isNotAppTrigger) {
+                    while ((tm = hideIfCheckedRe.exec(body)) !== null) {
+                        const targetId = tm[1];
+                        if (!scriptTargetConditions.has(targetId)) {
+                            scriptTargetConditions.set(targetId, [{ Field: triggerField, Operator: "NOT_EXISTS", Value: "" }]);
+                        }
+                    }
+                }
+            }
+        } catch {
+            // ignore script condition parsing errors
+        }
+
         const detectConditionalHint = (el) => {
             const name = el.name || el.id || "";
             if (/^PoBoxNumber1$/i.test(name)) return [{ Field: "PoBox1", Operator: "EXISTS", Value: "PO Box" }];
@@ -445,12 +591,52 @@ async function extractRawFormSections(page) {
             if (/^Mail(StNum|StName)|MailingAddress$/i.test(name) && el.closest("#HideStrNumName")) {
                 return [{ Field: "PoBox", Operator: "NOT_EXISTS", Value: "PO Box" }];
             }
+            if (/^Variance(?:Date|Reason)$/i.test(name) || el.closest("#VarianceDiv, #VarianceDiv1, #VarianceDiv2")) {
+                return [{ Field: "VarianceReq", Operator: "IS", Value: "Yes" }];
+            }
+            if (/^FlashingDiv$/i.test(el.closest("[id]")?.id || "") || el.closest("#FlashingDiv")) {
+                return [{ Field: "Flashing", Operator: "IS", Value: "Yes" }];
+            }
+            if (/^DPWOtherSpecify$/i.test(name) || el.closest("#DPWOtherSpecifyDiv, #SECTION1_other_input_proposed_work_div")) {
+                return [{ Field: "DescriptionProposedWork", Operator: "CONTAINS", Value: "Other" }];
+            }
+            if (/^DebrisSpecify$/i.test(name) || el.closest("#DebrisSpecifyDiv")) {
+                return [{ Field: "DebrisLicensedDisposalSiteCheck", Operator: "EXISTS", Value: "" }];
+            }
+            if (el.closest("#ExistingBuildingDiv") && /^DescriptionProposedWork/i.test(name)) {
+                return [{ Field: "DescriptionOfProposedWork", Operator: "IS", Value: "Existing" }];
+            }
+            if (!/^(?:RAECheck|RegisteredChk)$/i.test(name) && (/^RAE/i.test(name) || el.closest("#RAEDiv"))) {
+                const raeSel = document.querySelector('[name="RAECheck"]');
+                const regSel = document.querySelector('[name="RegisteredChk"]');
+                if (raeSel) return [{ Field: "RAECheck", Operator: "IS", Value: "Applicable" }];
+                if (regSel) {
+                    const posOpt = regSel.tagName === "SELECT"
+                        ? Array.from(regSel.options).find((o) => /^(?:yes|applicable)$/i.test(cleanText(o.textContent)))?.textContent?.trim()
+                        : null;
+                    return [{ Field: "RegisteredChk", Operator: "IS", Value: posOpt || "Yes" }];
+                }
+            }
+            if (!/^GeneralContractorCheck$/i.test(name) && (/^(CompanyName|ResponsibleInchargeOfConstruction|GeneralContractor)/i.test(name) || el.closest("#GeneralContractorDiv"))) {
+                if (document.querySelector('[name="GeneralContractorCheck"]')) {
+                    return [{ Field: "GeneralContractorCheck", Operator: "IS", Value: "Applicable" }];
+                }
+            }
+
+            // Dynamic lookup against parsed inline <script> visibility handlers
+            let anc = el;
+            while (anc && anc !== document.body) {
+                if (anc.id && scriptTargetConditions.has(anc.id)) {
+                    return scriptTargetConditions.get(anc.id);
+                }
+                anc = anc.parentElement;
+            }
 
             const hiddenParent = el.closest(".display-none, [style*='display: none'], [style*='display:none']");
             if (!hiddenParent && window.getComputedStyle(el).display !== "none") return null;
 
             const containerId = hiddenParent?.id || el.id || "";
-            if (/^VarianceDiv$/i.test(containerId) || /VarianceReason/i.test(name)) {
+            if (/^VarianceDiv/i.test(containerId) || /Variance/i.test(name)) {
                 return [{ Field: "VarianceReq", Operator: "IS", Value: "Yes" }];
             }
             if (/^FlashingDiv$/i.test(containerId)) {
@@ -662,6 +848,8 @@ async function extractRawFormSections(page) {
 
             if (!el.matches("input, select, textarea")) continue;
             if (el.closest("#modelWindow, #AddNewRequestModal, #menu-highlighter, #NoSiteInfoDiv")) continue;
+            const homeContractorDiv = el.closest("#HomeContractorDiv, .HomeContractorDiv");
+            if (homeContractorDiv && (homeContractorDiv.classList.contains("display-none") || window.getComputedStyle(homeContractorDiv).display === "none")) continue;
             const ownerTable = el.closest("table");
             if (ownerTable && handledTables.has(ownerTable)) continue;
 
@@ -771,11 +959,18 @@ async function extractRawFormSections(page) {
 
     for (const rawField of raw.fields) {
         if (SKIP_FIELD_NAMES.has(rawField.name)) continue;
-        // Inline OwnerAgent & WCAppName are represented via FormattedText fields with ${AppName} in sample.json
-        if (/^(OwnerAgent|WCAppName)$/i.test(rawField.name)) continue;
+        // Inline OwnerAgent, AppNameDeclare & WCAppName are represented via FormattedText / OwnerNameDeclare
+        if (/^(OwnerAgent|WCAppName|AppNameDeclare)$/i.test(rawField.name)) continue;
         if (/^SOwner/i.test(rawField.name)) seenSecondaryOwner = true;
 
-        const sectionName = inferSectionFromFieldName(rawField.name, normalizeSectionTitle(rawField.section));
+        let sectionName = inferSectionFromFieldName(rawField.name, normalizeSectionTitle(rawField.section));
+        if (
+            rawField.name === "BriefDescription" &&
+            sectionName === "Demolition Application" &&
+            seenMerged.has("Work Details::ZoneType")
+        ) {
+            sectionName = "Work Details";
+        }
 
         let effectiveName = rawField.name;
         if (effectiveName === "OwnerStName" && seenSecondaryOwner && seenMerged.has(`${sectionName}::OwnerAddress`)) {
@@ -835,22 +1030,120 @@ async function extractRawFormSections(page) {
         });
     }
 
-    const sections = [];
+    const rawSections = [];
     const bySection = new Map();
     for (const field of mergedFields) {
         if (!bySection.has(field.section)) {
             const group = { sectionName: field.section, fields: [] };
             bySection.set(field.section, group);
-            sections.push(group);
+            rawSections.push(group);
         }
         bySection.get(field.section).fields.push(field);
+    }
+
+    // Post-process combined DOM sections (Construction Services / Professional Design / Use Group)
+    const sections = [];
+    for (const sec of rawSections) {
+        const lowerSec = sec.sectionName.toLowerCase();
+        if (lowerSec.includes("construction services for projects")) {
+            const raeIdx = sec.fields.findIndex((f) => /^(RAECheck|RAEName|GeneralContractorCheck)$/i.test(f.name));
+            const cslFields = (raeIdx >= 0 ? sec.fields.slice(0, raeIdx) : sec.fields).filter(
+                (f) => !/^(LCSApplicable|CSLEmail)$/i.test(f.name)
+            );
+            const profFields = raeIdx >= 0 ? sec.fields.slice(raeIdx) : [];
+
+            sections.push({
+                sectionName: "Construction Services For Projects Less Than 35,000 Cubic Feet Of Enclosed Space",
+                fields: [
+                    {
+                        section: "Construction Services For Projects Less Than 35,000 Cubic Feet Of Enclosed Space",
+                        name: "CSLSelection",
+                        label: "CSL Selection",
+                        htmlTag: "select-contractor",
+                        htmlType: "select-contractor",
+                        required: false,
+                        contractorTypes: ["Licensed Construction Supervisor (CSL)"],
+                        allowNotListedOption: true,
+                        allowRegisterRenewOption: true,
+                    },
+                ],
+                _isCSLSelection: true,
+            });
+            if (cslFields.length > 0) {
+                sections.push({
+                    sectionName: "CSL Manual Input",
+                    fields: cslFields.map((f) => ({ ...f, section: "CSL Manual Input" })),
+                    _isCSLManual: true,
+                });
+            }
+            if (profFields.length > 0) {
+                sections.push({
+                    sectionName: "Professional Design And Constuction Services",
+                    fields: profFields.map((f) => ({ ...f, section: "Professional Design And Constuction Services" })),
+                });
+            }
+            continue;
+        }
+
+        if (lowerSec.includes("use group") && sec.fields.some((f) => f.name === "AssemblyCheck")) {
+            const useMap = {
+                AssemblyCheck: { opt: "Assembly", dep: "AssemblyGroup" },
+                BusinessCheck: { opt: "Business" },
+                EducationalCheck: { opt: "Educational" },
+                FactoryCheck: { opt: "Factory", dep: "FactoryGroup" },
+                HighHazardCheck: { opt: "High Hazard" },
+                InstitutionalCheck: { opt: "Institutional", dep: "InstitutionalGroup" },
+                MercantileCheck: { opt: "Mercantile" },
+                ResidentialCheck: { opt: "Residential", dep: "ResidentialGroup" },
+                StorageCheck: { opt: "Storage", dep: "StorageGroup" },
+                UtilityCheck: { opt: "Utility", dep: "UtilitySpecify" },
+                MixedUseCheck: { opt: "Mixed Use", dep: "MixedUseSpecify" },
+                SpecialUseCheck: { opt: "Special Use", dep: "SpecialUseSpecify" },
+            };
+            const useOpts = [];
+            const depConds = {};
+            for (const [chk, cfg] of Object.entries(useMap)) {
+                if (sec.fields.some((f) => f.name === chk)) {
+                    useOpts.push({ Label: cfg.opt, Value: cfg.opt });
+                    if (cfg.dep) depConds[cfg.dep] = [{ Field: "UseGroupSelection", Operator: "CONTAINS", Value: cfg.opt }];
+                }
+            }
+            const nextFields = [];
+            let insertedUseGroup = false;
+            for (const f of sec.fields) {
+                if (useMap[f.name]) {
+                    if (!insertedUseGroup) {
+                        insertedUseGroup = true;
+                        nextFields.push({
+                            section: sec.sectionName,
+                            label: "Use Group",
+                            htmlTag: "input",
+                            htmlType: "checkbox",
+                            name: "UseGroupSelection",
+                            required: true,
+                            options: useOpts,
+                        });
+                    }
+                    continue;
+                }
+                if (depConds[f.name]) {
+                    nextFields.push({ ...f, conditional: depConds[f.name] });
+                } else {
+                    nextFields.push(f);
+                }
+            }
+            sections.push({ sectionName: sec.sectionName, fields: nextFields });
+            continue;
+        }
+
+        sections.push(sec);
     }
 
     return {
         url: raw.url,
         title: raw.title,
         heading: raw.heading,
-        totalFields: mergedFields.length,
+        totalFields: sections.reduce((sum, s) => sum + s.fields.length, 0),
         staticHints: raw.staticHints,
         sections,
     };
@@ -901,11 +1194,16 @@ function normalizeSampleField(rawField, fallbackField = {}) {
     if (supportsOptions) {
         const candidateOpts =
             Array.isArray(rawField.Options) && rawField.Options.length > 0
-                ? rawField.Options.map((o) => ({
-                      Label: String(o.Label ?? o.label ?? o.Value ?? o.value ?? ""),
-                      Value: String(o.Value ?? o.value ?? o.Label ?? o.label ?? ""),
-                  }))
-                : fallbackField.options || null;
+                ? rawField.Options.map((o) => {
+                    const lbl = String(o.Label ?? o.label ?? o.Value ?? o.value ?? "").trim();
+                    return { Label: lbl, Value: lbl };
+                })
+                : Array.isArray(fallbackField.options)
+                    ? fallbackField.options.map((o) => {
+                        const lbl = String(o.Label ?? o.label ?? o.Value ?? o.value ?? "").trim();
+                        return { Label: lbl, Value: lbl };
+                    })
+                    : null;
         options = candidateOpts && candidateOpts.length <= 25 ? candidateOpts : null;
     }
 
@@ -962,28 +1260,68 @@ function normalizeSampleField(rawField, fallbackField = {}) {
     if (type.toLowerCase() === "table" && (rawField.TableLayout || fallbackField.TableLayout)) {
         const rawLayout = rawField.TableLayout || fallbackField.TableLayout;
         const fallbackRows = fallbackField.TableLayout?.Rows || [];
-        normalized.TableLayout = {
-            Rows: (rawLayout.Rows || []).map((row, rIdx) => {
-                const fbCells = fallbackRows[rIdx]?.Cells || [];
-                return {
-                    Cells: (row.Cells || []).map((cell, cIdx) => {
-                        const fbCell = fbCells[cIdx] || {};
-                        const entityRaw = cell.Entity ?? fbCell.Entity ?? null;
-                        return {
-                            StaticText: cell.StaticText !== undefined ? cell.StaticText : (fbCell.StaticText ?? ""),
-                            Entity: entityRaw ? normalizeSampleField(entityRaw, fbCell.Entity || {}) : null,
-                        };
-                    }),
-                };
-            }),
-        };
+        const rows = (rawLayout.Rows || []).map((row, rIdx) => {
+            const fbCells = fallbackRows[rIdx]?.Cells || [];
+            return {
+                Cells: (row.Cells || []).map((cell, cIdx) => {
+                    const fbCell = fbCells[cIdx] || {};
+                    const entityRaw = cell.Entity ?? fbCell.Entity ?? null;
+                    return {
+                        StaticText: cell.StaticText !== undefined ? cell.StaticText : (fbCell.StaticText ?? ""),
+                        Entity: entityRaw ? normalizeSampleField(entityRaw, fbCell.Entity || {}) : null,
+                    };
+                }),
+            };
+        });
+
+        // If an intake table is a 4-column fee schedule (Title | Unit | Description | Total), populate missing FormulaOutputs.
+        const totalTermNames = [];
+        for (const row of rows) {
+            const cells = row.Cells || [];
+            if (cells.length >= 4 && cells[1]?.Entity && cells[2]?.StaticText && cells[3]?.Entity) {
+                const rate = parseFeeRate(cells[2].StaticText);
+                const valEnt = cells[1].Entity;
+                const totalEnt = cells[3].Entity;
+                if (rate > 0 && totalEnt.Type === "calculated" && !Array.isArray(totalEnt.FormulaOutputs)) {
+                    if (valEnt.Type !== "checkbox") {
+                        valEnt.Type = "number";
+                        valEnt.MinValue = valEnt.MinValue ?? 0;
+                    }
+                    totalEnt.OutputFormat = totalEnt.OutputFormat || "Currency";
+                    totalEnt.FormulaOutputs = [
+                        valEnt.Type === "checkbox"
+                            ? { Value: String(rate), Conditions: [{ Field: valEnt.Name, Operator: "EXISTS", Value: "" }] }
+                            : { Value: `\${${valEnt.Name}} * ${rate}`, Conditions: [{ Field: valEnt.Name, Operator: "GREATER_THAN", Value: "0" }] },
+                        { Value: "0", IsOtherwise: true },
+                    ];
+                }
+                if (totalEnt.Name) totalTermNames.push(`\${${totalEnt.Name}}`);
+            } else if (
+                cells.length >= 2 &&
+                /total amount/i.test(cells[0]?.StaticText || "") &&
+                cells[1]?.Entity &&
+                totalTermNames.length > 0
+            ) {
+                cells[1].Entity.Type = "calculated";
+                cells[1].Entity.AllowEdit = true;
+                cells[1].Entity.OutputFormat = cells[1].Entity.OutputFormat || "Currency";
+                cells[1].Entity.FormulaOutputs = [{ Value: totalTermNames.join(" + "), IsOtherwise: true }];
+            }
+        }
+
+        normalized.TableLayout = { Rows: rows };
     }
 
     if (rawField.AllowEdit !== undefined) normalized.AllowEdit = Boolean(rawField.AllowEdit);
-    else if (normalized.Type === "calculated") normalized.AllowEdit = true;
+    else if (normalized.Type === "calculated" || externalInfo.CanEditExternalValue) normalized.AllowEdit = true;
     if (Array.isArray(rawField.FormulaOutputs)) normalized.FormulaOutputs = rawField.FormulaOutputs;
     if (rawField.HelpText) normalized.HelpText = rawField.HelpText;
     if (rawField.HTMLContent) normalized.HTMLContent = rawField.HTMLContent;
+    if (type === "select-contractor") {
+        normalized.ContractorTypes = rawField.ContractorTypes || fallbackField.contractorTypes || ["Licensed Contractor"];
+        normalized.AllowNotListedOption = rawField.AllowNotListedOption ?? fallbackField.allowNotListedOption ?? false;
+        normalized.AllowRegisterRenewOption = rawField.AllowRegisterRenewOption ?? fallbackField.allowRegisterRenewOption ?? true;
+    }
 
     return normalized;
 }
@@ -991,12 +1329,13 @@ function normalizeSampleField(rawField, fallbackField = {}) {
 function inferFieldType(item = {}) {
     const name = item.name || "";
     const label = item.label || "";
+    if (item.htmlType === "select-contractor") return "select-contractor";
     if (item.htmlTag === "table" || item.htmlType === "table") return "table";
     if (item.htmlTag === "textarea" || item.htmlType === "textarea") return "textarea";
     if (item.htmlTag === "select") return "dropdown";
     if (item.htmlType === "radio") return "radio";
     if (item.htmlType === "checkbox") return "checkbox";
-    if (/^(DeclarationDate|WCAppDate)$/i.test(name)) return "today";
+    if (/^(DeclarationDate|WCAppDate|DemDate)$/i.test(name)) return "today";
     if (item.htmlType === "date" || item.isDatePicker || /Date$/i.test(name)) return "date";
     if (item.htmlType === "email" || /email/i.test(name)) return "email";
     if (item.htmlType === "tel" || /phone/i.test(name)) return "phone";
@@ -1188,13 +1527,54 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
             }
         }
 
+        // 6b. Property Ownership/Authorized Agent: TenantSame, DumpingSiteLocation, AgentSame
+        if (byName.has("TenantSame") || byName.has("AgentSame")) {
+            const makeSameRadioFormula = (radioName, ownerExpr, appExpr) => [
+                { Value: ownerExpr, Conditions: [{ Field: radioName, Operator: "IS", Value: "Owner" }] },
+                { Value: appExpr, Conditions: [{ Field: radioName, Operator: "IS", Value: "Applicant" }] },
+                { Value: "", IsOtherwise: true },
+            ];
+            const dumpNaOpt = byName.get("DumpingSiteLocationNotApplicable")?.Options?.[0]?.Value || "Not Applicable";
+            const poaMap = {
+                TenantName: { radio: "TenantSame", owner: "${OwnerName}", app: "${AppName}" },
+                AuthorizedAgentName: { radio: "AgentSame", owner: "${OwnerName}", app: "${AppName}" },
+                AuthorizedAddress: { radio: "AgentSame", owner: "${OwnerAddress}", app: "${ApplicantAddress}" },
+                AuthorizedAgentPhone: { radio: "AgentSame", owner: "${OwnerPhone}", app: "${AppPhone}" },
+                AuthorizedAgentEmail: { radio: "AgentSame", owner: "${OwnerEmail}", app: "${AppEmail}" },
+            };
+            for (const f of fields) {
+                const cfg = poaMap[f.Name];
+                if (cfg) {
+                    f.Type = "calculated";
+                    f.AllowEdit = true;
+                    f.FormulaOutputs = makeSameRadioFormula(cfg.radio, cfg.owner, cfg.app);
+                } else if (f.Name === "DumpingSiteLocation" && byName.has("DumpingSiteLocationNotApplicable")) {
+                    f.Type = "text";
+                    f.ConditionallyVisible = [{ Field: "DumpingSiteLocationNotApplicable", Operator: "NOT_EXISTS", Value: dumpNaOpt }];
+                }
+            }
+            if (byName.has("TenantSame") && !byName.has("TenantText")) {
+                const tIdx = fields.findIndex((f) => f.Name === "TenantSame");
+                fields.splice(tIdx >= 0 ? tIdx : 0, 0, makeFormattedTextField("TenantText", "Tenant :", "<p><h3>Tenant :</h3></p>"));
+            }
+            if (byName.has("AgentSame") && !byName.has("AuthorizedAgentText")) {
+                const aIdx = fields.findIndex((f) => f.Name === "AgentSame");
+                fields.splice(
+                    aIdx >= 0 ? aIdx : fields.length,
+                    0,
+                    makeFormattedTextField("AuthorizedAgentText", "Authorized Agent/Owner", "<p><h3>Authorized Agent/Owner</h3></p>")
+                );
+            }
+        }
+
         // 7. Worker's Compensation: Formulas + FormattedText sections matching sample.json
-        if (actLower.includes("worker's compensation") || actLower.includes("workers compensation")) {
+        if (/worker'?s'?\s+compensation/i.test(actLower)) {
             const wcFormulaMap = {
                 WCName: { expr: "${APPLICANT_FULL_NAME}", calc: true },
                 WCAddress: { expr: "${APPLICANT_STREET_ADDRESS}", calc: true },
                 WCCity: { expr: "${APPLICANT_CITY}", calc: true },
                 WCState: { expr: "${APPLICANT_STATE}", calc: true },
+                WCZip: { expr: "${AppZip}", calc: false },
                 WCPhone: { expr: "${APPLICANT_PHONE_NUMBER}", calc: true },
                 JobSiteAddress: { expr: "${SiteAddress}", calc: true },
                 JobSiteCity: { expr: "${SiteCity}", calc: true },
@@ -1213,6 +1593,10 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
                     const catOpt = byName.get("WCCategory")?.Options?.[0]?.Value || "1";
                     f.ConditionallyVisible = [{ Field: "WCCategory", Operator: "IS", Value: catOpt }];
                 }
+                if (f.Name === "WCProjectTypeOther") {
+                    f.Required = true;
+                    f.ConditionallyVisible = [{ Field: "WCProjectType", Operator: "IS", Value: "Other" }];
+                }
             }
 
             if (!byName.has("WorkLabel")) {
@@ -1221,6 +1605,19 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
                         "WorkLabel",
                         "Workers Comp Text",
                         "<p>Workers Compensation Insurance affidavit must be completed and submitted with this application. Failure to provide this affidavit will result in the denial of the issuance of the building permit.</p><p>Worker's Compensation Insurance affidavit: Builders/Contractors/Electricians/Plumber</p><p>TO BE FILED WITH THE PERMITTING AUTHORITY</p><p><h3>Applicant Information:</h3></p>",
+                        { ConditionallyVisible: [] }
+                    )
+                );
+            }
+            const insCoIdx = fields.findIndex((f) => f.Name === "WCInsuranceCompanyName");
+            if (insCoIdx >= 0 && !byName.has("WCKey")) {
+                fields.splice(
+                    insCoIdx,
+                    0,
+                    makeFormattedTextField(
+                        "WCKey",
+                        "Workers Comp Text",
+                        "<p>*Workers' compensation policy information must be included. Employers must also fill out the section below showing their workers' compensation policy information.</p><p>+Homeowners who submit this affidavit indicating they are doing all work and then hire outside contractors must submit a new affidavit indicating such.</p><p>++Contractors that check this box must attach an additional sheet showing the name of the sub-contractors and their workers' comp. policy number if they have employees.</p>",
                         { ConditionallyVisible: [] }
                     )
                 );
@@ -1248,6 +1645,19 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
                     )
                 );
             }
+            const declTextIdx = fields.findIndex((f) => f.Name === "DeclarationTextWorkersComp");
+            if (declTextIdx >= 0 && !byName.has("JobSiteVerificationLabel")) {
+                fields.splice(
+                    declTextIdx,
+                    0,
+                    makeFormattedTextField(
+                        "JobSiteVerificationLabel",
+                        "Job Site Attach Label",
+                        "<p>Attach a copy of the worker's compensation policy declaration page (showing the policy number and expiration date).</p><p>Failure to secure coverage as required under MGL c. 152, § 25A is a criminal violation punishable by a fine up to $1,500.00 and/or one-year imprisonment, as well as civil penalties in the form of a STOP WORK ORDER and a fine of up to $250.00 a day against the violator.</p>",
+                        { ConditionallyVisible: [] }
+                    )
+                );
+            }
             const wcDeclIdx = fields.findIndex((f) => f.Name === "WCDeclaration");
             if (wcDeclIdx >= 0 && !byName.has("ApplicationInstructions")) {
                 fields.splice(
@@ -1262,26 +1672,47 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
             }
         }
 
-        // 8. Estimated Cost: EstimatedValuePolicyText FormattedText
-        if (actLower === "estimated cost" && rawForm.staticHints?.hasMunicipalPolicyText && !byName.has("EstimatedValuePolicyText")) {
-            fields.push(
-                makeFormattedTextField(
-                    "EstimatedValuePolicyText",
-                    "When by municipal policy.",
-                    "<p>(When by municipal policy.)</p>"
-                )
-            );
+        // 8. Estimated Cost: multi-trade sum + EstimatedValuePolicyText FormattedText
+        if (actLower === "estimated cost") {
+            const feeNames = ["FeeBuilding", "FeeElectrical", "FeePlumbing", "FeeGas", "FeeMechanical", "FeeFireProtection"];
+            const presentFees = feeNames.filter((n) => byName.has(n));
+            if (presentFees.length >= 2) {
+                // Drop internal amendment placeholder from intake Estimated Cost section
+                fields = fields.filter((f) => f.Name !== "AmendConstCost");
+                const estField = fields.find((f) => f.Name === "EstimatedCost");
+                if (estField) {
+                    estField.Type = "calculated";
+                    estField.Label = "Total = (1+2+3+4+5+6)";
+                    estField.Required = true;
+                    estField.FormulaOutputs = [
+                        { Value: presentFees.map((n) => `\${${n}}`).join(" + "), IsOtherwise: true },
+                    ];
+                }
+            }
+            if (rawForm.staticHints?.hasMunicipalPolicyText && !byName.has("EstimatedValuePolicyText")) {
+                fields.push(
+                    makeFormattedTextField(
+                        "EstimatedValuePolicyText",
+                        "When by municipal policy.",
+                        "<p>(When by municipal policy.)</p>"
+                    )
+                );
+            }
         }
 
         // 9. Owner's Insurance/Authorization & Property Owner Authorization
         const hasInsuranceCov = byName.has("InsuranceCoverage");
         const waiverField = byName.get("InsuranceWaiver");
         if (hasInsuranceCov || waiverField) {
+            const ownerVal =
+                waiverField?.Options?.find((o) => /^owner$/i.test(o.Value))?.Value || "Owner";
             const agentVal =
-                waiverField?.Options?.find((o) => /agent/i.test(o.Value))?.Value || "Agent";
+                waiverField?.Options?.find((o) => /agent|contractor/i.test(o.Value))?.Value || "Contractor / Agent";
             const notCovCond = hasInsuranceCov
                 ? [{ Field: "InsuranceCoverage", Operator: "IS_NOT", Value: "Yes" }]
                 : null;
+            const ownerCond = [{ Field: "InsuranceWaiver", Operator: "IS", Value: ownerVal }];
+            const agentCond = [{ Field: "InsuranceWaiver", Operator: "IS", Value: agentVal }];
 
             for (const f of fields) {
                 if (f.Name === "InsuranceCoverage") {
@@ -1294,16 +1725,26 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
                     if (notCovCond) f.ConditionallyVisible = notCovCond;
                 } else if (f.Name === "OwnerNameDeclare") {
                     f.Type = "calculated";
-                    f.FormulaOutputs = [{ Value: "${OwnerName}", IsOtherwise: true }];
+                    f.Label = "I,";
+                    if (!hasInsuranceCov) f.ConditionallyVisible = ownerCond;
+                    f.FormulaOutputs = hasInsuranceCov
+                        ? [{ Value: "${OwnerName}", IsOtherwise: true }]
+                        : [
+                            { Value: "${OwnerName}", Conditions: ownerCond },
+                            { Value: "", IsOtherwise: true },
+                        ];
                 } else if (f.Name === "OwnerEmailAutoFill") {
                     f.Type = "calculated";
                     f.AllowEdit = true;
                     f.FormulaOutputs = [{ Value: "${OwnerEmail}", IsOtherwise: true }];
-                    f.ConditionallyRequired = [{ Field: "InsuranceWaiver", Operator: "IS", Value: agentVal }];
+                    f.ConditionallyRequired = agentCond;
                     if (notCovCond) f.ConditionallyVisible = notCovCond;
                 } else if (f.Name === "OwnerPhoneAutoFill") {
                     f.Type = "calculated";
+                    f.AllowEdit = true;
                     f.FormulaOutputs = [{ Value: "${OwnerPhone}", IsOtherwise: true }];
+                } else if (f.Name === "CopySignedContract" && !hasInsuranceCov) {
+                    f.ConditionallyVisible = ownerCond;
                 }
             }
 
@@ -1320,6 +1761,27 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
                     makeFormattedTextField("OwnersLabel", "Owner's Insurance waiver", "<p><h3>Owner's Insurance waiver</h3></p>", {
                         ConditionallyVisible: notCovCond,
                     })
+                );
+            }
+            if (!hasInsuranceCov && byName.has("OwnerNameDeclare") && !byName.has("OwnerAuthText")) {
+                const idx = fields.findIndex((f) => f.Name === "OwnerNameDeclare");
+                fields.splice(
+                    idx >= 0 ? idx + 1 : fields.length,
+                    0,
+                    makeFormattedTextField(
+                        "OwnerAuthText",
+                        "Owner auth text",
+                        "<p>as owner of the subject property hereby authorize to act on my behalf, in all matters relative to work authorized by this building permit application.</p>",
+                        { ConditionallyVisible: ownerCond }
+                    )
+                );
+            }
+            if (!hasInsuranceCov && byName.has("CopySignedContract") && !byName.has("ORText")) {
+                const idx = fields.findIndex((f) => f.Name === "CopySignedContract");
+                fields.splice(
+                    idx >= 0 ? idx : fields.length,
+                    0,
+                    makeFormattedTextField("ORText", "OR text", "<p><h3>OR,</h3></p>", { ConditionallyVisible: ownerCond })
                 );
             }
         }
@@ -1348,7 +1810,70 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
             }
         }
 
-        enriched.push({ ActivityName: act.ActivityName, Fields: fields });
+        // 11. Contractor Information / CSL Manual Input -> VerifyLink & CSL/Contractor Selection flags
+        let targetActivityName = act.ActivityName;
+        const isContractorSelection = actLower.includes("construction services for projects") || byName.has("CSLSelection");
+        const isCSLManual = actLower === "csl manual input";
+        const isContractorSection =
+            actLower === "contractor information" ||
+            (actLower !== "manual input contractor information" && !isCSLManual && (byName.has("ConName") || byName.has("ConLicNum")));
+
+        if ((isCSLManual || actLower === "manual input contractor information") && byName.has("LCSLicNum") && !byName.has("VerifyLink")) {
+            const licTypeIdx = fields.findIndex((f) => f.Name === "LCSLicType");
+            fields.splice(
+                licTypeIdx >= 0 ? licTypeIdx + 1 : fields.length,
+                0,
+                makeFormattedTextField(
+                    "VerifyLink",
+                    "Verify Link",
+                    "<a href='https://www.mass.gov/orgs/board-of-building-regulations-and-standards' target='_blank'>Verify License</a>"
+                )
+            );
+        }
+
+        if (isContractorSection && !sectionActivities.some((a) => a.ActivityName === "Contractor Selection")) {
+            const conTypes = (byName.get("ConLicType")?.Options || [])
+                .map((o) => String(o.Label || "").trim())
+                .filter((t) => t && !/^-*select/i.test(t));
+            enriched.push({
+                ActivityName: "Contractor Selection",
+                Fields: [
+                    {
+                        Name: "CLicenseSelection",
+                        Label: "Contractor Selection",
+                        MatchedTemplateCode: "CLicenseSelection",
+                        Type: "select-contractor",
+                        Required: false,
+                        ContractorTypes: conTypes.length > 0 ? conTypes : ["Licensed Contractor"],
+                        AllowNotListedOption: false,
+                        AllowRegisterRenewOption: true,
+                    },
+                ],
+                _isContractorSelection: true,
+                _selectionConditionField: "CLICENSESELECTION_BUSINESS_NAME",
+            });
+            targetActivityName = "Manual Input Contractor Information";
+            if (byName.has("ConLicNum") && !byName.has("VerifyLink")) {
+                fields.push(
+                    makeFormattedTextField(
+                        "VerifyLink",
+                        "Verify Link",
+                        "<a href='https://madpl.mylicense.com/Verification/Search.aspx' target='_blank'>Verify License</a>"
+                    )
+                );
+            }
+        }
+
+        const outSec = { ActivityName: targetActivityName, Fields: fields };
+        if (isContractorSelection) {
+            outSec._isContractorSelection = true;
+            outSec._selectionConditionField = "CSLSELECTION_BUSINESS_NAME";
+        }
+        if (actLower === "demolition application") outSec._isDemolitionSection = true;
+        if (/worker'?s'?\s+compensation/i.test(actLower)) {
+            outSec._isWorkersComp = true;
+        }
+        enriched.push(outSec);
 
         // Insert "Instructions for Sharing" FormattedText Activity after Authorization when InsuranceWaiver exists
         if ((waiverField || hasInsuranceCov) && byName.has("OwnerEmailAutoFill")) {
@@ -1362,10 +1887,95 @@ function applySampleJsonLogic(sectionActivities, rawForm) {
                     ),
                 ],
                 _isSharingStep: true,
-                _agentValue: waiverField?.Options?.find((o) => /agent/i.test(o.Value))?.Value || "Agent",
+                _isPropertyOwnerAuth: !hasInsuranceCov,
+                _agentValue: waiverField?.Options?.find((o) => /agent|contractor/i.test(o.Value))?.Value || "Agent",
             });
         }
     }
+
+    // Apply NotApplicable checkbox visibility rules and normalize condition values against actual Options
+    const allFieldsByName = new Map();
+    for (const sec of enriched) {
+        for (const f of sec.Fields || []) {
+            if (f?.Name) allFieldsByName.set(f.Name, f);
+        }
+    }
+
+    const explicitNaTargets = {
+        BuildingSetbacksNotApplicable: [
+            "RequiredFront", "RequiredLeftSide", "RequiredRightSide", "RequiredRear",
+            "ProvidedFront", "ProvidedLeftSide", "ProvidedRightSide", "ProvidedRear", "DistanceWetland",
+        ],
+        SquareAreaWorkNotApplicable: ["SquareAreaWork"],
+        WaterSupplyNotApplicable: ["WaterSupply"],
+        FloodZoneNotApplicable: ["FloodZone", "FloodElevation", "OutsideFloodZone"],
+        SewageDisposalSystemNotApplicable: ["SewageDisposalSystem"],
+        DemolitionAppReviewProcessNotApp: ["HistoricCommitteeReview"],
+        ExistingBuildingNotApp: ["ExistingUseGroup", "ProposedUseGroup", "ExistingHazardIndex", "ProposedHazardIndex"],
+        DumpingSiteLocationNotApplicable: ["DumpingSiteLocation"],
+    };
+
+    for (const sec of enriched) {
+        const secFields = sec.Fields || [];
+        const naBoxes = secFields.filter((f) => f?.Type === "checkbox" && /(?:NotApplicable|NotApp)$/i.test(f.Name));
+        for (const cb of naBoxes) {
+            const optVal = cb.Options?.[0]?.Value || "Yes";
+            const cond = [{ Field: cb.Name, Operator: "NOT_EXISTS", Value: optVal }];
+            const explicitList = explicitNaTargets[cb.Name];
+            const basePrefix = cb.Name.replace(/(?:NotApplicable|NotApp)$/i, "");
+            for (const targetField of secFields) {
+                if (!targetField || targetField.Name === cb.Name) continue;
+                if (targetField.ConditionallyVisible?.length) continue;
+                const isExplicit = explicitList ? explicitList.includes(targetField.Name) : false;
+                const isPrefixMatch = basePrefix.length >= 4 && targetField.Name.startsWith(basePrefix);
+                if (isExplicit || isPrefixMatch) {
+                    targetField.ConditionallyVisible = cond.map((c) => ({ ...c }));
+                }
+            }
+        }
+    }
+
+    const resolveConditionList = (condList) => {
+        if (!Array.isArray(condList)) return;
+        for (const c of condList) {
+            if (!c?.Field) continue;
+            const trigger = allFieldsByName.get(c.Field);
+            const opts = trigger?.Options;
+            if (!Array.isArray(opts) || opts.length === 0) continue;
+            const want = String(c.Value || "").trim();
+            if (!want) {
+                if (opts.length === 1) c.Value = opts[0].Label;
+                continue;
+            }
+            const wantLower = want.toLowerCase();
+            const exact = opts.find((o) => o.Label.toLowerCase() === wantLower);
+            if (exact) {
+                c.Value = exact.Label;
+                continue;
+            }
+            const partial = opts.find((o) => o.Label.toLowerCase().includes(wantLower) || wantLower.includes(o.Label.toLowerCase()));
+            if (partial) {
+                c.Value = partial.Label;
+            } else if (opts.length === 1 && /exists/i.test(c.Operator || "")) {
+                c.Value = opts[0].Label;
+            }
+        }
+    };
+
+        // Also drop any condition pointing to an unknown/skipped trigger field (e.g., hidden HomeContractorDiv)
+        const pruneConditions = (condList) => {
+            if (!Array.isArray(condList) || condList.length === 0) return condList;
+            const kept = condList.filter((c) => c?.Field && allFieldsByName.has(c.Field));
+            return kept.length > 0 ? kept : null;
+        };
+        for (const sec of enriched) {
+            for (const f of sec.Fields || []) {
+                f.ConditionallyVisible = pruneConditions(f?.ConditionallyVisible);
+                f.ConditionallyRequired = pruneConditions(f?.ConditionallyRequired);
+                resolveConditionList(f?.ConditionallyVisible);
+                resolveConditionList(f?.ConditionallyRequired);
+            }
+        }
 
     return enriched;
 }
@@ -1406,33 +2016,178 @@ function parseJsonFromModelResponse(rawContent) {
     return null;
 }
 
+const MAX_FIELD_LABEL_LEN = 25;
+
+/** Shorten a field label cleanly to at most maxLen chars while preserving whole words where possible. */
+function shortenLabelToLimit(rawLabel, maxLen = MAX_FIELD_LABEL_LEN) {
+    const clean = String(rawLabel || "").replace(/\s+/g, " ").trim();
+    if (clean.length <= maxLen) return clean;
+
+    const noParens = clean.replace(/\s*\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+    const candidate = noParens.length > 0 && noParens.length <= clean.length ? noParens : clean;
+    if (candidate.length <= maxLen) return candidate;
+
+    let cut = candidate.slice(0, maxLen);
+    const nextChar = candidate[maxLen];
+    if (nextChar && !/\s/.test(nextChar)) {
+        const lastSpace = cut.lastIndexOf(" ");
+        if (lastSpace >= 8) cut = cut.slice(0, lastSpace);
+    }
+    cut = cut.replace(/[\s\-:;,./*]+$/g, "").trim();
+    const withoutTrailingConnector = cut.replace(/\s+(?:of|for|and|or|the|to|in|on|with|a|an|no)$/i, "").trim();
+    if (withoutTrailingConnector.length >= 8) cut = withoutTrailingConnector;
+    return cut.slice(0, maxLen).trim() || clean.slice(0, maxLen).trim();
+}
+
+/** Strip leading numeric outline prefixes like "5.3 ", "1. ", "8.1 " from field labels. */
+function stripLeadingNumberPrefix(label) {
+    return String(label || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^(?:\d+\.\d+\.?|\d{1,2}[.):]|\d{1,2}\s+[-–:])\s*(?=[A-Za-z([])/, "")
+        .trim();
+}
+
+/**
+ * Enforce workflow-wide field standards:
+ * 1) Strip leading numbering prefixes (e.g. "5.3 Type of Building" -> "Type of Building").
+ * 2) Any field Label > 25 chars is shortened <= 25 chars and its full label is saved to HelpText.
+ * 3) Dropdown, checkbox, and radio Options always have Value equal to Label.
+ */
+function enforceWorkflowFieldStandards(workflowJson) {
+    const visitField = (field) => {
+        if (!field || typeof field !== "object") return;
+
+        if (typeof field.Label === "string") {
+            const rawTrimmed = stripLeadingNumberPrefix(field.Label);
+            field.Label = rawTrimmed;
+            if (rawTrimmed.length > MAX_FIELD_LABEL_LEN) {
+                if (!field.HelpText || String(field.HelpText).trim() === rawTrimmed) {
+                    field.HelpText = rawTrimmed;
+                } else if (!String(field.HelpText).includes(rawTrimmed)) {
+                    field.HelpText = `${rawTrimmed} - ${String(field.HelpText).trim()}`;
+                }
+                field.Label = shortenLabelToLimit(rawTrimmed, MAX_FIELD_LABEL_LEN);
+            }
+        }
+
+        const t = String(field.Type || "").toLowerCase();
+        if ((t === "dropdown" || t === "checkbox" || t === "radio") && Array.isArray(field.Options)) {
+            field.Options = field.Options.map((o) => {
+                const lbl = String(o?.Label ?? o?.label ?? o?.Value ?? o?.value ?? "").replace(/\s+/g, " ").trim();
+                return { Label: lbl, Value: lbl };
+            });
+        }
+
+        if (Array.isArray(field.ChildFields)) {
+            for (const cf of field.ChildFields) visitField(cf);
+        }
+        if (Array.isArray(field.TableLayout?.Rows)) {
+            for (const row of field.TableLayout.Rows) {
+                for (const cell of row?.Cells || []) {
+                    if (cell?.Entity) visitField(cell.Entity);
+                }
+            }
+        }
+    };
+
+    for (const act of workflowJson?.Activities || []) {
+        if (String(act?.Type || "").toLowerCase() === "email" && "Category" in act) {
+            delete act.Category;
+        }
+        for (const f of act?.Fields || []) visitField(f);
+    }
+    return workflowJson;
+}
+
 /** Assemble the full sample.json workflow envelope from section activities and conditional routes. */
 function buildWorkflowEnvelope(rawForm, sectionActivities, template, options = {}) {
     const permitLabel = options.permitName || rawForm.heading || rawForm.title || "Permit";
     const department =
         options.department ||
         (/\/building\//i.test(rawForm.url) ? "Building" : template.Department);
+    const town = detectTownFromUrl(rawForm.url);
+    const footerName = `${town} ${department} Footer`;
 
-    const backOfficeActivities = options.backOffice
-        ? buildBackOfficeWorkflowActivities(options.backOffice, {
-              permitLabel,
-              department,
-              town: detectTownFromUrl(rawForm.url),
-              completeActivityName: template.completeActivity.ActivityName,
-          })
-        : [];
+    const formFieldNames = new Set();
+    for (const sec of sectionActivities || []) {
+        for (const f of sec.Fields || []) {
+            if (f?.Name) formFieldNames.add(f.Name);
+        }
+    }
 
-    const postIntakeTarget =
-        backOfficeActivities[0]?.ActivityName || template.completeActivity.ActivityName;
-    const firstSectionName = sectionActivities[0]?.ActivityName || postIntakeTarget;
+    const backOfficePlan = options.backOffice
+        ? buildBackOfficePlan(options.backOffice, {
+            permitLabel,
+            department,
+            town,
+            completeActivityName: template.completeActivity.ActivityName,
+            formFieldNames,
+        })
+        : { activities: [], entryActivities: [], categories: null, numberPrefix: null, terminalActivityName: null };
 
+    const backOfficeActivities = backOfficePlan.activities;
+    const hasBackOffice = backOfficeActivities.length > 0;
+    const hasSignOffApproval = backOfficeActivities.some((a) => a.ActivityName === "Sign-off Approval");
+    const postIntakeTargets =
+        backOfficePlan.entryActivities.length > 0
+            ? backOfficePlan.entryActivities
+            : [template.completeActivity.ActivityName];
+    const firstSectionName = sectionActivities[0]?.ActivityName || postIntakeTargets[0];
+
+    const extraIntakeActivities = [];
     const activitiesWithRoutes = sectionActivities.map((sec, idx) => {
         const nextSec = sectionActivities[idx + 1];
-        const nextName = nextSec?.ActivityName || postIntakeTarget;
         let routes;
 
-        if (nextSec?._isSharingStep) {
-            const afterSharing = sectionActivities[idx + 2]?.ActivityName || postIntakeTarget;
+        if (sec._isContractorSelection && nextSec) {
+            const afterManual = sectionActivities[idx + 2]?.ActivityName || postIntakeTargets[0];
+            const condField = sec._selectionConditionField || "CLICENSESELECTION_BUSINESS_NAME";
+            routes = [
+                {
+                    Name: "Contractor Info",
+                    ToActivity: nextSec.ActivityName,
+                    RouteActivity: condField.startsWith("CSL") ? "CSL Manual Input or Not" : "Manual Contractor info or not",
+                    Conditions: [{ Field: condField, Operator: "NOT_EXISTS" }],
+                },
+                {
+                    Name: "Default Route",
+                    ToActivity: afterManual,
+                    RouteActivity: condField.startsWith("CSL") ? "CSL Manual Input or Not" : "Manual Contractor info or not",
+                    IsOtherwise: true,
+                },
+            ];
+        } else if (nextSec?._isDemolitionSection) {
+            const afterDemo = sectionActivities[idx + 2]?.ActivityName || postIntakeTargets[0];
+            const demoField =
+                sec.Fields?.find((f) => /DescriptionProposedWork/i.test(f.Name) && f.Type === "checkbox")?.Name ||
+                "DescriptionProposedWork";
+            routes = [
+                {
+                    Name: "Demolition",
+                    ToActivity: nextSec.ActivityName,
+                    Conditions: [{ Field: demoField, Operator: "CONTAINS", Value: "Demolition" }],
+                },
+                {
+                    Name: "Default Route",
+                    ToActivity: afterDemo,
+                    IsOtherwise: true,
+                },
+            ];
+        } else if (sec._isDemolitionSection && nextSec) {
+            routes = [{ Name: "Route for Demolition Application PDF", ToActivity: "Demolition Application PDF", Conditions: [] }];
+            extraIntakeActivities.push({
+                ActivityName: "Demolition Application PDF",
+                Type: "printtemplate",
+                AutoContinue: true,
+                DocumentNameFormula: [{ Value: "Demolition Application", IsOtherwise: true }],
+                MigrationHTMLTemplate:
+                    "<div style='font-family:Arial,Helvetica,sans-serif;font-size:11px;padding:12px;'><h2>Demolition Application</h2><p><b>Address:</b> ${DemolitionAddress}, ${DemCity}, ${DemState} ${DemZip}</p><p><b>Description:</b> ${Demolished}</p><p><b>Owner:</b> ${DemOwnerName} (${DemOwnerPhone})</p><p><b>Contractor:</b> ${DemContrName} | Lic: ${DemLicNum} | ${DemContrPhone}</p><p><b>Disposal Site:</b> ${DemDebrisDisposed} | Start: ${DemStart} | Finish: ${DemFinish}</p></div>",
+                Fields: [],
+                Routes: [{ Name: "Complete Demolition Application PDF", ToActivity: nextSec.ActivityName, Conditions: [] }],
+            });
+        } else if (nextSec?._isSharingStep) {
+            const afterSharing = sectionActivities[idx + 2]?.ActivityName || postIntakeTargets[0];
             routes = [
                 {
                     Name: "Email Owner Confirmation or Not",
@@ -1449,8 +2204,181 @@ function buildWorkflowEnvelope(rawForm, sectionActivities, template, options = {
                     IsOtherwise: true,
                 },
             ];
+            if (nextSec._isPropertyOwnerAuth && hasBackOffice) {
+                routes.push({
+                    Name: `${afterSharing} To Route`,
+                    ToActivity: afterSharing,
+                    Conditions: [],
+                });
+            }
+        } else if (sec._isSharingStep && sec._isPropertyOwnerAuth && hasBackOffice && hasSignOffApproval) {
+            routes = [
+                {
+                    Name: "Continue to Property Owner Confirmation Email",
+                    ToActivity: "Property Owner Confirmation Email",
+                    Conditions: [],
+                },
+            ];
+            extraIntakeActivities.push(
+                {
+                    ActivityName: "Property Owner Confirmation Email",
+                    Type: "email",
+                    Description: "Owner Confirmation",
+                    RoleRecipients: [],
+                    To: ["${AppEmail}", "${OwnerEmail}"],
+                    CC: [],
+                    BCC: [],
+                    Subject: "Owner Confirmation",
+                    Body: "<p>Dear ${OwnerName},</p><p>We have received an application for permit for your own property whose details are listed below.</p><p><strong>Address:</strong> ${SiteAddress}</p><p><strong>Applicant Name:</strong> ${AppName}</p><p><strong>Permit Type:</strong> ${WORKFLOW_NAME}</p><p>Please click the link below to approve the work being done on the property.</p>",
+                    EmailFooterName: footerName,
+                    Routes: [{ Name: "Continue to Property Owner Confirmation Signature", ToActivity: "Property Owner Confirmation Signature", Conditions: [] }],
+                },
+                {
+                    ActivityName: "Property Owner Confirmation Signature",
+                    Fields: [
+                        { Name: "AppNoField", Label: "App No.", MatchedTemplateCode: "AppNoField", Type: "display", DisplayFieldCode: "APPLICATION_NUMBER", Required: false },
+                        { Name: "ParcelAddressField", Label: "Parcel Address", MatchedTemplateCode: "ParcelAddressField", Type: "display", DisplayFieldCode: "PARCEL_SEARCH_Address", Required: false },
+                        { Name: "ApplicantNameField", Label: "Applicant Name", MatchedTemplateCode: "ApplicantNameField", Type: "display", DisplayFieldCode: "AppName", Required: false },
+                        { Name: "PermitTypeField", Label: "Permit Type", MatchedTemplateCode: "PermitTypeField", Type: "display", DisplayFieldCode: "WORKFLOW_NAME", Required: false },
+                        makeFormattedTextField(
+                            "AuthorizationDeclarationText",
+                            "Authorization Text",
+                            "<p>I, ${OwnerName} as owner of the subject property, hereby authorize the applicant to act on my behalf, in all matters relative to work authorized by this building permit application.</p><p><strong>I do hereby certify under the pains & penalties of perjury that the information provided above is true and correct.</strong></p>"
+                        ),
+                        { Name: "PropertyOwnerSignature", Label: "Property Owner Signature", Type: "signature", Required: true, MatchedTemplateCode: "PropertyOwnerSignature" },
+                        { Name: "ConfirmationDate", Label: "Date", Type: "today", Required: true, MatchedTemplateCode: "ConfirmationDate" },
+                    ],
+                    Routes: [{ Name: "Continue Route", ToActivity: "Sign-off Approval", Conditions: [] }],
+                }
+            );
+        } else if (sec._isWorkersComp && hasBackOffice && nextSec) {
+            routes = [
+                {
+                    Name: "Continue Workers Compensation Insurance Affidavit",
+                    ToActivity: "Workers Compensation Insurance Affidavit PDF",
+                    Conditions: [],
+                },
+            ];
+            const wcMeta = options.backOffice?.issuePermit?.printTemplateMeta || {};
+            const wcLogoImg = wcMeta.logoUrl ? `<img src='${wcMeta.logoUrl}' style='width:72px;height:72px;object-fit:contain;margin-right:12px;' />` : "";
+            const wcAddrHtml = (wcMeta.deptAddressLines || []).map((l) => `<div style='font-size:10px;line-height:14px;'>${l}</div>`).join("");
+            const wcPdfHtml =
+                `<html><head><style>.town-logo{width:80px;height:80px;}.dept-title{font-size:14px;font-weight:bold;line-height:18px;}.header-inner{display:flex;justify-content:center;align-items:center;gap:10px;margin-bottom:8px;}</style></head>` +
+                `<div class='header-inner'>${wcLogoImg ? `<div>${wcLogoImg}</div>` : ""}<div><div class='dept-title'>${wcMeta.deptTitle || `${town} ${department} Department`}</div>${wcAddrHtml}</div></div>` +
+                `<div class='permit-wrapper' style='font-family:Arial,Helvetica,sans-serif;font-size:10px;padding:10px;'>` +
+                `<div style='font-size:12px;margin-bottom:14px;'>Workers Compensation Insurance affidavit must be completed and submitted with this application. Failure to provide this affidavit will result in the denial of the issuance of the building permit.</div>` +
+                `<div style='font-size:12px;margin-bottom:14px;'>Worker's Compensation Insurance affidavit: Builders/Contractors/Electricians/Plumber — TO BE FILED WITH THE PERMITTING AUTHORITY</div>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:12px;'>` +
+                `<tr><td colspan='6' style='padding-bottom:6px;font-size:14px;'><b>Applicant Information:</b></td></tr>` +
+                `<tr><td style='width:40%;font-size:11px;'>Name (Business / Organization / Individual)</td><td colspan='5' style='color:#993333;font-weight:bold;font-size:11px;'>\${WCName}</td></tr>` +
+                `<tr><td style='font-size:11px;'>Address</td><td colspan='5' style='color:#993333;font-weight:bold;font-size:11px;'>\${WCAddress}</td></tr>` +
+                `<tr><td style='font-size:11px;'>City / State / Zip</td><td colspan='2' style='color:#993333;font-weight:bold;font-size:11px;'>\${WCCity}</td><td style='color:#993333;font-weight:bold;font-size:11px;'>\${WCState}</td><td colspan='2' style='color:#993333;font-weight:bold;font-size:11px;'>\${WCZip}</td></tr>` +
+                `<tr><td style='font-size:11px;'>Telephone</td><td colspan='5' style='color:#993333;font-weight:bold;font-size:11px;'>\${WCPhone}</td></tr>` +
+                `</table><hr style='border:none;border-top:1px solid #999;margin:12px 0;'>` +
+                `<div style='font-size:11px;margin-bottom:8px;'>Are you an employer? Check the appropriate box.</div>` +
+                `<div style='color:#993333;font-weight:bold;font-size:11px;margin-bottom:8px;'>\${WCCategory}</div>` +
+                `<div style='font-size:11px;margin-bottom:10px;'>How Many Employees? <span style='color:#993333;font-weight:bold;'>\${WCNoEmployee}</span></div>` +
+                `<hr style='border:none;border-top:1px solid #999;margin:12px 0;'>` +
+                `<div style='font-weight:bold;margin-bottom:6px;'>Type of Project</div>` +
+                `<div style='color:#993333;font-weight:bold;font-size:11px;margin-bottom:6px;'>\${WCProjectType}</div>` +
+                `<div style='font-size:11px;margin-bottom:12px;'>Other: <span style='color:#993333;font-weight:bold;'>\${WCProjectTypeOther}</span></div>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:14px;'>` +
+                `<tr><td style='width:30%;font-size:11px;'>Insurance Company Name</td><td colspan='3' style='color:#993333;font-weight:bold;font-size:11px;'>\${WCInsuranceCompanyName}</td></tr>` +
+                `<tr><td style='font-size:11px;'>Policy # or Self-Ins. Lic. #</td><td style='color:#993333;font-weight:bold;font-size:11px;'>\${WCPolicyNumber}</td><td style='font-size:11px;'>Expiration Date</td><td style='color:#993333;font-weight:bold;font-size:11px;'>\${WCExpirationDate}</td></tr>` +
+                `</table>` +
+                `<div style='font-weight:bold;margin-bottom:6px;'>Job Site Address</div>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:14px;'>` +
+                `<tr><td style='width:22%;font-size:11px;'>Job Site Address</td><td colspan='5' style='color:#993333;font-weight:bold;font-size:11px;'>\${JobSiteAddress}</td></tr>` +
+                `<tr><td style='font-size:11px;'>City / State / Zip</td><td colspan='2' style='color:#993333;font-weight:bold;font-size:11px;'>\${JobSiteCity}</td><td style='color:#993333;font-weight:bold;font-size:11px;'>\${JobSiteState}</td><td colspan='2' style='color:#993333;font-weight:bold;font-size:11px;'>\${JobSiteZip}</td></tr>` +
+                `</table><hr style='border:none;border-top:1px solid #999;margin:12px 0;'>` +
+                `<div style='font-size:11px;margin-bottom:10px;'>Attach a copy of the worker's compensation policy declaration page (showing the policy number and expiration date).</div>` +
+                `<div style='font-size:11px;margin-bottom:10px;'>I, <span style='color:#993333;font-weight:bold;'>\${AppName}</span>, do hereby certify under the pains and penalties of perjury that the information provided above is true and correct.</div>` +
+                `<table style='width:100%;border-collapse:collapse;margin-top:10px;'><tr><td style='width:15%;font-size:11px;'>Telephone</td><td style='width:35%;color:#993333;font-weight:bold;font-size:11px;'>\${WCAppPhone}</td><td style='width:15%;font-size:11px;'>Date</td><td style='width:35%;color:#993333;font-weight:bold;font-size:11px;'>\${WCAppDate}</td></tr></table>` +
+                `<div style='margin-top:10px;font-size:11px;'>I have read the instructions and agreed: <span style='color:#993333;font-weight:bold;'>\${WCDeclaration}</span></div></div></html>`;
+
+            extraIntakeActivities.push({
+                ActivityName: "Workers Compensation Insurance Affidavit PDF",
+                Type: "printtemplate",
+                AutoContinue: true,
+                DocumentNameFormula: [{ Value: "Workers Compensation Affidavit", IsOtherwise: true }],
+                MigrationHTMLTemplate: wcPdfHtml,
+                Fields: [],
+                Routes: [{ Name: "Complete Workers Compensation Insurance Affidavit PDF", ToActivity: nextSec.ActivityName, Conditions: [] }],
+            });
+        } else if (nextSec) {
+            routes = [{ Name: "Continue", ToActivity: nextSec.ActivityName, Conditions: [] }];
         } else {
-            routes = [{ Name: "Continue", ToActivity: nextName, Conditions: [] }];
+            routes = postIntakeTargets.map((target) => ({
+                Name: "Continue",
+                ToActivity: target,
+                Conditions: [],
+            }));
+            if (sec.ActivityName === "Declaration" && hasBackOffice && hasSignOffApproval && formFieldNames.has("IsLCSDifferent")) {
+                routes.push(
+                    {
+                        Name: "CSL Confirmation or Not Route",
+                        ToActivity: "Instructions for Sharing CSL Confirmation",
+                        Conditions: [{ Field: "IsLCSDifferent", Operator: "IS", Value: "No" }],
+                    },
+                    {
+                        Name: "Sign-offs Approved or Not Route",
+                        ToActivity: "Sign-off Approval",
+                        IsOtherwise: true,
+                    }
+                );
+                extraIntakeActivities.push(
+                    {
+                        ActivityName: "Instructions for Sharing CSL Confirmation",
+                        Fields: [
+                            makeFormattedTextField(
+                                "ShareWithCSL",
+                                "Share app with CSL",
+                                "<p>When you click next, an email will be sent to the CSL. Please share the application with the CSL by selecting Share in the upper right corner.</p>"
+                            ),
+                        ],
+                        Routes: [{ Name: "Continue to CSL Confirmation Email", ToActivity: "CSL Confirmation Email", Conditions: [] }],
+                    },
+                    {
+                        ActivityName: "CSL Confirmation Email",
+                        Type: "email",
+                        Description: "CSL Confirmation",
+                        RoleRecipients: [],
+                        To: ["${LCSEMAIL}", "${CSLSELECTION_CONTACT_EMAIL}"],
+                        CC: [],
+                        BCC: [],
+                        Subject: "CSL Confirmation",
+                        Body: "<p>Hello,</p><p>You have been selected as a contractor for a ${WORKFLOW_NAME}. Please use the link below to approve of the selection.</p>",
+                        EmailFooterName: footerName,
+                        Routes: [{ Name: "Continue to CSL Confirmation", ToActivity: "CSL Confirmation", Conditions: [] }],
+                    },
+                    {
+                        ActivityName: "CSL Confirmation",
+                        Fields: [
+                            { Name: "CSLSiteAdd", Label: "Site Address", MatchedTemplateCode: "CSLSiteAdd", Type: "display", DisplayFieldCode: "SiteAddress", Required: false },
+                            { Name: "CSLApplName", Label: "Applicant Name:", MatchedTemplateCode: "CSLApplName", Type: "display", DisplayFieldCode: "APPLICANT_FULL_NAME", Required: false },
+                            { Name: "CSLDescr", Label: "Brief Description:", MatchedTemplateCode: "CSLDescr", Type: "display", DisplayFieldCode: "BriefDescription", Required: false },
+                            { Name: "CSLPermitType", Label: "Permit Type", MatchedTemplateCode: "CSLPermitType", Type: "display", DisplayFieldCode: "WORKFLOW_NAME", Required: false },
+                            makeFormattedTextField(
+                                "CSLConfirmText",
+                                "CSL confirm text",
+                                "<p>I, ${CSLSELECTION_APPLICANT_FULL_NAME}${LCSName} as Licensed Construction Supervisor will be responsible for the work done at ${SiteAddress} for Home Improvement Contractor.</p>"
+                            ),
+                            {
+                                Label: "I agree",
+                                Type: "checkbox",
+                                Name: "CSLConfirmDecl",
+                                DBField: "",
+                                DBTable: "",
+                                Required: true,
+                                MatchedTemplateCode: "CSLConfirmDecl",
+                                Options: [{ Label: "Yes", Value: "Yes" }],
+                            },
+                            { Name: "CSLConfDate", Label: "Date", Type: "today", Required: false, MatchedTemplateCode: "CSLConfDate" },
+                        ],
+                        Routes: [{ Name: "Route to Sign-offs Approved or Not", ToActivity: "Sign-off Approval", Conditions: [] }],
+                    }
+                );
+            }
         }
 
         return {
@@ -1465,23 +2393,26 @@ function buildWorkflowEnvelope(rawForm, sectionActivities, template, options = {
         Routes: [{ Name: "Continue", ToActivity: firstSectionName, Conditions: [] }],
     };
 
-    return {
+    const terminalActivities = backOfficePlan.terminalActivityName === "End" ? [] : [template.completeActivity];
+
+    const workflowJson = {
         WorkflowDescription:
             options.workflowDescription ||
-            (/^apply for/i.test(permitLabel) ? permitLabel : `Apply for a ${permitLabel} Permit`),
+            (/^apply for/i.test(permitLabel) ? permitLabel : `Apply for a ${permitLabel.replace(/\s+permit$/i, "")} Permit`),
         ApplicationDescriptionTemplate: template.ApplicationDescriptionTemplate,
         Department: department,
         Activities: [
             template.parcelSearchActivity,
             requireUser,
             ...activitiesWithRoutes,
+            ...extraIntakeActivities,
             ...backOfficeActivities,
-            template.completeActivity,
+            ...terminalActivities,
         ],
-        Categories: template.Categories,
+        Categories: backOfficePlan.categories || template.Categories,
         AutoVoidGoBeyondActivityName: template.AutoVoidGoBeyondActivityName,
         AutoVoidDaysUntilVoid: template.AutoVoidDaysUntilVoid,
-        NumberPrefix: template.NumberPrefix,
+        NumberPrefix: backOfficePlan.numberPrefix || template.NumberPrefix,
         StartingNumber: template.StartingNumber,
         FixedClientApplicationNumberLength: template.FixedClientApplicationNumberLength,
         ResetClientAppNumberMonth: template.ResetClientAppNumberMonth,
@@ -1489,6 +2420,8 @@ function buildWorkflowEnvelope(rawForm, sectionActivities, template, options = {
         EndActivityAutoSubmit: template.EndActivityAutoSubmit,
         VisibleToPublic: template.VisibleToPublic,
     };
+
+    return enforceWorkflowFieldStandards(workflowJson);
 }
 
 function toUpperUnderscoreKey(text) {
@@ -1511,6 +2444,62 @@ function parseFeeRate(description) {
     if (!match) return 0;
     const num = Number(match[1].replace(/,/g, ""));
     return Number.isFinite(num) ? num : 0;
+}
+
+/** Build a GeoPermits formula expression from complex PermitEyes fee calculator descriptions. */
+function buildFeeFormulaExpr(description, valName, fallbackRate = 0) {
+    const desc = String(description || "").trim();
+    const parseNum = (s) => {
+        const n = Number(String(s || "").replace(/,/g, ""));
+        return Number.isFinite(n) ? n : 0;
+    };
+
+    // Pattern 1: "X $35.00 per sq ft, $9 per $1000 (Minimum Fee $100)"
+    const sqftPer1000Min = desc.match(
+        /\$\s*([\d,.]+)\s*per\s*sq\.?\s*ft[^$]*\$\s*([\d,.]+)\s*per\s*\$\s*1,?000.*minimum(?:\s*fee)?\s*\$\s*([\d,.]+)/i
+    );
+    if (sqftPer1000Min) {
+        const sqRate = parseNum(sqftPer1000Min[1]);
+        const perK = parseNum(sqftPer1000Min[2]);
+        const minFee = parseNum(sqftPer1000Min[3]);
+        return `MAX(${minFee}, (\${${valName}} * ${sqRate} / 1000) * ${perK})`;
+    }
+
+    // Pattern 2: "$9 per $1000 (Minimum Fee $100.00)"
+    const per1000Min = desc.match(
+        /\$\s*([\d,.]+)\s*per\s*\$\s*1,?000.*minimum(?:\s*fee)?\s*\$\s*([\d,.]+)/i
+    );
+    if (per1000Min) {
+        const perK = parseNum(per1000Min[1]);
+        const minFee = parseNum(per1000Min[2]);
+        return `MAX(${minFee}, (\${${valName}} / 1000) * ${perK})`;
+    }
+
+    // Pattern 3: "$9 per $1000" (without minimum)
+    const per1000 = desc.match(/\$\s*([\d,.]+)\s*per\s*\$\s*1,?000/i);
+    if (per1000) {
+        const perK = parseNum(per1000[1]);
+        return `(\${${valName}} / 1000) * ${perK}`;
+    }
+
+    // Pattern 4: "3% or $120.00 (whichever is greater)"
+    const pctOrMin = desc.match(/([\d.]+)\s*%\s*or\s*\$\s*([\d,.]+)/i);
+    if (pctOrMin) {
+        const frac = Number((parseNum(pctOrMin[1]) / 100).toFixed(6));
+        const minFee = parseNum(pctOrMin[2]);
+        return `MAX(${minFee}, \${${valName}} * ${frac})`;
+    }
+
+    // Pattern 5: "$110.00 plus $5.00 per fixture"
+    const basePlusPer = desc.match(/\$\s*([\d,.]+)\s*plus\s*\$\s*([\d,.]+)\s*per/i);
+    if (basePlusPer) {
+        const base = parseNum(basePlusPer[1]);
+        const perUnit = parseNum(basePlusPer[2]);
+        return `${base} + (\${${valName}} * ${perUnit})`;
+    }
+
+    const rate = fallbackRate || parseFeeRate(desc);
+    return `\${${valName}} * ${rate}`;
 }
 
 /** Build Sign-off List, per-department Sign-off / Email / Failed activities, Sign-off Approval, and Denied activities. */
@@ -1595,7 +2584,7 @@ function buildSignOffActivities(signOffDepts, footerName, nextActivityName, incl
             Subject: "Sign-off Required (${WORKFLOW_NAME})",
             Body: "<p>The Building Department has received a request for a permit. Please click the link below to review this application.</p>",
             EmailFooterName: footerName,
-            Routes: [{ Name: `${dept} Sign-off Route`, ToActivity: `${dept} Sign-off`, Conditions: [] }],
+            Routes: [{ Name: `${dept} Route`, ToActivity: `${dept} Sign-off`, Conditions: [] }],
         });
 
         deptActivities.push({
@@ -1609,7 +2598,7 @@ function buildSignOffActivities(signOffDepts, footerName, nextActivityName, incl
                     Name: `Route to ${dept} Sign-off Failed (Disapproved)`,
                     ToActivity: `${dept} Sign-off Failed`,
                     RouteActivity: `${dept} Sign-off Condition`,
-                    ConditionMatch: "Any",
+                    LogicalOperator: "ANY",
                     Conditions: [
                         { Field: decisionKey, Operator: "CONTAINS", Value: "2" },
                         { Field: decisionKey, Operator: "CONTAINS", Value: "5" },
@@ -1627,6 +2616,7 @@ function buildSignOffActivities(signOffDepts, footerName, nextActivityName, incl
 
         deptActivities.push({
             ActivityName: `${dept} Sign-off Failed`,
+            Type: "form",
             Category: "Sign-off",
             RoleName: `${dept} Sign-off`,
             Fields: [
@@ -1636,7 +2626,7 @@ function buildSignOffActivities(signOffDepts, footerName, nextActivityName, incl
                     "<p>The sign-off has been set as &ldquo;Disapproved&rdquo; or &ldquo;Incomplete&rdquo;. When it has been set as &ldquo;Approved&rdquo;, &ldquo;Approved with Condition&rdquo;, or &ldquo;Not Applicable&rdquo; the application will be able to continue to be processed.</p><p>Click &quot;SUBMIT&quot; to provide another sign-off.</p>"
                 ),
             ],
-            Routes: [{ Name: `Route to ${dept} Sign-off`, ToActivity: `${dept} Sign-off`, Conditions: [] }],
+            Routes: [{ Name: "Submit", ToActivity: `${dept} Sign-off`, Conditions: [] }],
         });
     }
 
@@ -1645,7 +2635,6 @@ function buildSignOffActivities(signOffDepts, footerName, nextActivityName, incl
         Type: "email",
         Description: "Sign-off review completion notification",
         RoleRecipients: ["Building Staff - No Payment"],
-        Category: "Sign-off",
         EmailFooterName: footerName,
         To: [],
         CC: [],
@@ -1685,7 +2674,7 @@ function buildSignOffActivities(signOffDepts, footerName, nextActivityName, incl
         ],
         Routes: [
             {
-                Name: `Route to ${nextActivityName}`,
+                Name: nextActivityName === "Issue Permit" ? "Route to Assign Inspector" : `Route to ${nextActivityName}`,
                 ToActivity: nextActivityName,
                 RouteActivity: "Sign-offs Approved or Not",
                 Conditions: [{ Field: "SignOffApproval", Operator: "IS", Value: "Yes" }],
@@ -1769,43 +2758,44 @@ function buildFeeActivities(feeItems, department, footerName, nextActivityName) 
         const totalName = `${itemKey}Total`;
         const rate = item.rate ?? parseFeeRate(item.description);
         const isCheckbox = item.inputType === "checkbox";
+        const numExpr = isCheckbox ? String(rate) : buildFeeFormulaExpr(item.description, valName, rate);
 
         const valEntity = isCheckbox
             ? {
-                  Name: valName,
-                  Label: " ",
-                  MatchedTemplateCode: valName,
-                  Type: "checkbox",
-                  Required: false,
-                  Options: [{ Label: item.title, Value: item.title }],
-              }
+                Name: valName,
+                Label: " ",
+                MatchedTemplateCode: valName,
+                Type: "checkbox",
+                Required: false,
+                Options: [{ Label: item.title, Value: item.title }],
+            }
             : {
-                  Name: valName,
-                  Label: "Value",
-                  MatchedTemplateCode: valName,
-                  Type: "number",
-                  Required: false,
-                  MinValue: 0,
-              };
+                Name: valName,
+                Label: "Value",
+                MatchedTemplateCode: valName,
+                Type: "number",
+                Required: false,
+                MinValue: 0,
+            };
 
         const totalEntity = {
             Name: totalName,
-            Label: `${item.title.slice(0, 28)} Total`,
+            Label: `${item.title} Total`,
             MatchedTemplateCode: totalName,
             Type: "calculated",
-            OutputFormat: "Number",
+            OutputFormat: "Currency",
             Required: false,
             FeeType: isCheckbox ? "fixed" : "Advanced",
             FormulaOutputs: [
                 isCheckbox
                     ? {
-                          Value: String(rate),
-                          Conditions: [{ Field: valName, Operator: "EXISTS", Value: "" }],
-                      }
+                        Value: numExpr,
+                        Conditions: [{ Field: valName, Operator: "EXISTS", Value: "" }],
+                    }
                     : {
-                          Value: `\${${valName}} * ${rate}`,
-                          Conditions: [{ Field: valName, Operator: "GREATER_THAN", Value: "0" }],
-                      },
+                        Value: numExpr,
+                        Conditions: [{ Field: valName, Operator: "GREATER_THAN", Value: "0" }],
+                    },
                 { Value: "0", IsOtherwise: true },
             ],
         };
@@ -1871,7 +2861,6 @@ function buildFeeActivities(feeItems, department, footerName, nextActivityName) 
         },
         {
             ActivityName: "Calculated Fee Email",
-            Category: "Pay Fee",
             Type: "email",
             SendEmailToApplicant: true,
             Subject: `Fee Payment Notice from ${department} Department`,
@@ -1906,13 +2895,304 @@ function buildFeeActivities(feeItems, department, footerName, nextActivityName) 
     ];
 }
 
+function inferTradePrefix(permitLabel, scrapedPrefix = "") {
+    if (scrapedPrefix) {
+        const clean = String(scrapedPrefix).replace(/-+$/, "");
+        if (clean) return `${clean}-`;
+    }
+    const stripped = String(permitLabel || "Permit")
+        .replace(/\b(commercial|residential|minor|major|permit|application|apply|for|a)\b/gi, "")
+        .trim();
+    const letter = (stripped || String(permitLabel || "P")).replace(/[^a-zA-Z]/g, "").slice(0, 1).toUpperCase() || "P";
+    return `${letter}-`;
+}
+
+/** Build Checklist Items, Attachments Required Email, Applicant Document Upload, Staff Review, and Resubmit activities. */
+function buildChecklistActivities(checklistItems, permitLabel, footerName, nextActivityName) {
+    if (!Array.isArray(checklistItems) || checklistItems.length === 0) return [];
+
+    const cleanItems = Array.from(new Set(checklistItems.map((i) => String(i).trim()).filter(Boolean)));
+    if (cleanItems.length === 0) return [];
+
+    const checklistFieldName = `${toPascalIdentifier(permitLabel)}ChecklistItems`;
+    const itemOptions = [
+        ...cleanItems.map((item) => ({ Label: item, Value: item })),
+        { Label: "Other", Value: "Other" },
+    ];
+
+    const uploadFileFields = cleanItems.map((item, idx) => {
+        const fieldCode = `${toPascalIdentifier(item)}Doc${idx > 0 ? idx + 1 : ""}`;
+        return {
+            Label: item,
+            HelpText: item,
+            Type: "file",
+            Name: fieldCode,
+            Required: true,
+            FileTypes: "pdf,jpeg,jpg,xls,doc,docx,xlsx",
+            RequireReview: true,
+            DBField: null,
+            DBTable: null,
+            Content: null,
+            MinValue: 0,
+            MinLength: 0,
+            MatchedTemplateCode: fieldCode,
+            Options: null,
+            ConditionallyVisible: [{ Field: checklistFieldName, Operator: "IS", Value: item }],
+            ConditionallyRequired: null,
+            ChildFields: null,
+            TableLayout: null,
+        };
+    });
+
+    return [
+        {
+            ActivityName: "Checklist Items",
+            Category: "Checklist",
+            Type: "form",
+            RoleName: "Building Staff - No Payment",
+            Fields: [
+                {
+                    Label: "Select Checklist Items",
+                    Type: "checkbox",
+                    Name: checklistFieldName,
+                    Required: false,
+                    DBField: "ChecklistName",
+                    DBTable: "checklist",
+                    MatchedTemplateCode: checklistFieldName,
+                    Options: itemOptions,
+                },
+                {
+                    Label: "Specify:",
+                    Type: "text",
+                    Name: "OtherChecklistItems",
+                    Required: true,
+                    DBField: "OtherChecklistSpecify",
+                    DBTable: "checklist",
+                    MatchedTemplateCode: "OtherChecklistItems",
+                    ConditionallyVisible: [{ Field: checklistFieldName, Operator: "IS", Value: "Other" }],
+                },
+            ],
+            Routes: [
+                {
+                    Name: "Continue",
+                    ToActivity: "Attachments Required Email",
+                    RouteActivity: "Require Attachments or Not",
+                    Conditions: [{ Field: checklistFieldName, Operator: "EXISTS", Value: "" }],
+                },
+                {
+                    Name: "Otherwise",
+                    ToActivity: nextActivityName,
+                    RouteActivity: "Require Attachments or Not",
+                    IsOtherwise: true,
+                },
+            ],
+        },
+        {
+            ActivityName: "Attachments Required Email",
+            Type: "email",
+            SendEmailToApplicant: true,
+            Subject: "${WORKFLOW_NAME} - Attachments Required",
+            Body: `<p>Please click below and attach the following items: <br> \${${checklistFieldName}} <br> \${OtherChecklistItems}</p>`,
+            EmailFooterName: footerName,
+            Routes: [{ Name: "Continue to Applicant Document Upload", ToActivity: "Applicant Document Upload", Conditions: [] }],
+        },
+        {
+            ActivityName: "Applicant Document Upload",
+            Category: "Checklist",
+            Type: "form",
+            Fields: [
+                ...uploadFileFields,
+                makeFormattedTextField("OtherDocText", "Other doc text", "<p>Please also attach ${OtherChecklistItems}.</p>"),
+                {
+                    Label: "Other Documents",
+                    Type: "file",
+                    Name: "OtherDocument",
+                    Required: true,
+                    FileTypes: "pdf,jpeg,jpg,xls,doc,docx,xlsx",
+                    RequireReview: true,
+                    DBField: null,
+                    DBTable: null,
+                    Content: null,
+                    MinValue: 0,
+                    MinLength: 0,
+                    MatchedTemplateCode: "OtherDocument",
+                    Options: null,
+                    ConditionallyVisible: [{ Field: checklistFieldName, Operator: "IS", Value: "Other" }],
+                    ConditionallyRequired: null,
+                    ChildFields: null,
+                    TableLayout: null,
+                },
+            ],
+            Routes: [{ Name: "Next", ToActivity: "Staff Review", Conditions: [] }],
+        },
+        {
+            ActivityName: "Staff Review",
+            Category: "Checklist",
+            Type: "form",
+            RoleName: "Building Staff - No Payment",
+            Fields: [
+                {
+                    Label: "Checklist Complete?",
+                    Type: "radio",
+                    Name: "ChecklistComplete",
+                    Required: true,
+                    DBField: "ChecklistComplete",
+                    DBTable: "checklist",
+                    MatchedTemplateCode: "ChecklistComplete",
+                    Options: [
+                        { Label: "Yes", Value: "Yes" },
+                        { Label: "No", Value: "No" },
+                    ],
+                },
+                {
+                    Label: "Missing Checklist Items",
+                    Type: "text",
+                    Name: "MissingChecklistItems",
+                    DBField: "MissingChecklistItems",
+                    DBTable: "checklist",
+                    MatchedTemplateCode: "MissingChecklistItems",
+                },
+            ],
+            Routes: [
+                {
+                    Name: "Checklist Not Confirmed",
+                    ToActivity: "Checklist Not Confirmed Email",
+                    Conditions: [{ Field: "ChecklistComplete", Operator: "IS", Value: "No" }],
+                },
+                {
+                    Name: "Checklist Confirmed",
+                    ToActivity: nextActivityName,
+                    IsOtherwise: true,
+                },
+            ],
+        },
+        {
+            ActivityName: "Checklist Not Confirmed Email",
+            Type: "email",
+            Subject: "Missing Checklist Items",
+            Body: "<p>Your checklist is incomplete. Missing items: ${MissingChecklistItems}</p>",
+            EmailFooterName: footerName,
+            SendEmailToApplicant: true,
+            Routes: [{ Name: "Continue", ToActivity: "Checklist Resubmit", Conditions: [] }],
+        },
+        {
+            ActivityName: "Checklist Resubmit",
+            Category: "Checklist",
+            Type: "form",
+            Fields: [
+                makeFormattedTextField("MissingDocText", "Missing doc text", "<p>Please also attach ${MissingChecklistItems}</p>"),
+                {
+                    Label: "Upload Missing Documents",
+                    Type: "file",
+                    Name: "MissingDocuments",
+                    Required: true,
+                    FileTypes: "pdf,jpeg,jpg,xls,doc,docx,xlsx",
+                    RequireReview: true,
+                    MatchedTemplateCode: "MissingDocuments",
+                },
+                {
+                    Label: "Documents Confirmation",
+                    HelpText: "I agree that the documents provided are the ones that were requested",
+                    Type: "checkbox",
+                    Name: "ChecklistDecl",
+                    MatchedTemplateCode: "ChecklistDecl",
+                    Required: true,
+                    Options: [{ Label: "I Agree", Value: "I Agree" }],
+                },
+            ],
+            Routes: [{ Name: "Resubmit", ToActivity: "Staff Review", Conditions: [] }],
+        },
+    ];
+}
+
+function escapeHtml(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function pickFieldToken(formFieldNames, candidates, fallback) {
+    if (formFieldNames && typeof formFieldNames.has === "function") {
+        for (const name of candidates) {
+            if (formFieldNames.has(name)) return name;
+        }
+    }
+    return fallback;
+}
+
+/**
+ * Generate clean standalone MigrationHTMLTemplate styled after CommercialPlumbing.json,
+ * populated dynamically from scraped #PrintForm metadata (when a Permit Issued record exists)
+ * and mapped to actual workflow form field tokens (${...}).
+ */
+function buildPermitPrintTemplateHtml({ issueData, permitLabel, town, department, inspectionItemsField, formFieldNames }) {
+    const rawHtml = String(issueData?.printHtml || "").trim();
+    const isAlreadyCleanTokenizedTemplate =
+        Boolean(rawHtml) &&
+        !/<form[^>]+id=["']IssuePermit["']/i.test(rawHtml) &&
+        !/\bcol-md-\d/i.test(rawHtml) &&
+        /\$\{[A-Za-z0-9_]+\}/.test(rawHtml);
+    if (isAlreadyCleanTokenizedTemplate) {
+        return rawHtml;
+    }
+
+    const meta = issueData?.printTemplateMeta || {};
+    const deptLines =
+        Array.isArray(meta.departmentLines) && meta.departmentLines.length > 0
+            ? meta.departmentLines.map(escapeHtml).join("<br>")
+            : `${escapeHtml(town)} ${escapeHtml(department)} Department`;
+
+    const sealCellHtml = meta.sealUrl
+        ? `<td class='seal-cell'><img class='seal' src='${escapeHtml(meta.sealUrl)}' alt='Town of ${escapeHtml(town)} Seal'></td>`
+        : "";
+
+    const rawSubcat = meta.inspectionHeading || permitLabel.replace(/^(commercial|residential)\s+/i, "").trim();
+    const inspectionSubcat = escapeHtml((rawSubcat || permitLabel).toUpperCase());
+
+    const costToken = pickFieldToken(formFieldNames, ["EstimatedCost", "ConstructionCost", "TotalCost"], "EstimatedCost");
+    const workTypeToken = pickFieldToken(formFieldNames, ["TypeOfWork", "Construction", "WorkType"], "TypeOfWork");
+    const workDescToken = pickFieldToken(formFieldNames, ["BriefDescription", "WorkDescription", "ProjectDescription"], "BriefDescription");
+    const occToken = pickFieldToken(formFieldNames, ["TypeOfOccupancy", "OccupancyType", "Occupancy"], "TypeOfOccupancy");
+    const hasOccupancyRow = meta.hasTypeOfOccupancy !== false || (formFieldNames && formFieldNames.has(occToken));
+    const hasContractorPicker = Boolean(formFieldNames && formFieldNames.has("CLicenseSelection"));
+
+    const contractorNameSpans = hasContractorPicker
+        ? "<span>${BusName}</span><span>${CLICENSESELECTION_CONTACT_NAME}</span><span>${ConName}</span>"
+        : "<span>${BusName}</span><span>${ConName}</span>";
+
+    const plumbingRows = meta.hasPlumbingSection
+        ? `<tr><td class='label'>Sewer</td><td class='value'>\${Sewer}</td><td class='label'>Septic</td><td class='value'>\${Septic}</td></tr>`
+        : "";
+
+    const occupancyCells = hasOccupancyRow
+        ? `<td class='label'>Type of Occupancy</td><td class='value'>\${${occToken}}</td>`
+        : `<td class='label'>Issued On</td><td class='value'>\${PermitIssueDate}</td>`;
+
+    const declarationText = escapeHtml(
+        meta.declarationText ||
+        `The recipient of this permit accepts this permit on the condition that, as owner or as agent of the owner, he/she agrees to comply with all Building & Zoning Ordinances of the Town of ${town} and State Statutes regarding the use, occupancy, and type of building to be constructed, added to, or altered. Additional conditions listed below:`
+    );
+    const noticeText = escapeHtml(
+        meta.noticeText ||
+        "All permits approved are subject to inspections performed by a representative of this office. Requests for inspections must be made at least 24 hours in advance."
+    );
+    const signatureLabel = escapeHtml(meta.signatureLabel || "Code Enforcement Officer Signature");
+    const payHeaders = Array.isArray(meta.paymentHeaders) && meta.paymentHeaders.length >= 4
+        ? meta.paymentHeaders.slice(0, 4).map(escapeHtml)
+        : ["Date Paid", "Amount Paid", "Receipt No.", "Pay Type"];
+
+    return `<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><style>*{box-sizing:border-box;}@page{size:letter portrait;margin:7mm;}html,body{margin:0;padding:0;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:9px;line-height:1.2;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact;}body{padding:0;}.permit{width:100%;margin:0 auto;}.header{width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;}.header td{border:0;vertical-align:top;padding:2px;}.seal-cell{width:78px;text-align:center;}.seal{width:68px;height:68px;object-fit:contain;}.department{font-size:10px;line-height:1.5;font-weight:bold;padding-left:4px!important;}.inspection{width:32%;border:1px solid #222!important;padding:5px 8px!important;}.inspection h2{font-size:12px;text-align:center;margin:2px 0 7px;}.inspection .subcat{font-weight:bold;text-align:center;margin:2px 0 4px;}.inspection .items{font-style:italic;color:#a00000;line-height:1.5;overflow-wrap:anywhere;}.title{font-weight:bold;font-size:19px;text-align:center;margin:3px 0 7px;}.details{width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:7px;}.details td{padding:3px 4px;vertical-align:bottom;}.details .label{width:16%;white-space:nowrap;}.details .value{width:34%;border-bottom:1px solid #222;color:#a00000;font-style:italic;overflow-wrap:anywhere;word-break:normal;}.details .wide-value{width:84%;}.owners{width:100%;table-layout:fixed;border-collapse:collapse;margin:4px 0 7px;}.owners th,.owners td{padding:3px 4px;text-align:left;overflow-wrap:anywhere;}.owners th{border-bottom:1px solid #222;font-weight:normal;}.owners td{color:#a00000;font-style:italic;}.contractors{width:100%;table-layout:fixed;border-collapse:collapse;margin:5px 0 8px;font-size:8px;}.contractors th,.contractors td{border:1px solid #222;padding:3px 4px;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word;overflow:hidden;}.contractors th{text-align:left;font-weight:bold;}.contractors td{color:#a00000;font-style:italic;}.contractors .company{width:20%;}.contractors .address{width:20%;}.contractors .phone{width:10%;}.contractors .email{width:19%;}.contractors .lictype{width:12%;}.contractors .licno{width:8%;}.contractors .expiry{width:11%;}.flow span{display:block;overflow-wrap:anywhere;}.declaration{margin:7px 0 0;padding:5px 2px 6px;border-bottom:1px solid #222;line-height:1.35;}.conditions{min-height:20px;padding:5px 2px;border-bottom:1px solid #222;color:#a00000;font-style:italic;overflow-wrap:anywhere;}.notice{text-align:center;font-weight:bold;margin:8px 0 6px;}.footer{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:3px;}.footer td{padding:3px;vertical-align:bottom;}.footer>tbody>tr>td:last-child{padding-right:0;}.signature{width:34%;}.signature-image{height:28px;max-width:95%;overflow:hidden;display:block;margin:0 auto 2px;text-align:center;}.signature-image img{max-height:28px;max-width:100%;width:auto;height:auto;object-fit:contain;display:inline-block;}.signature-line{border-bottom:1px solid #222;height:22px;text-align:center;color:#a00000;font-style:italic;overflow-wrap:anywhere;}.signature-label{text-align:center;font-size:8px;}.issue-date{margin-top:5px;}.payments{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8px;}.payments th,.payments td{border:1px solid #222;padding:3px 4px;text-align:center;overflow-wrap:break-word;word-break:normal;}.payments .c-date{width:34%;}.payments .c-amt{width:20%;}.payments .c-rcpt{width:24%;}.payments .c-type{width:22%;}.payments th{font-weight:bold;}.payments td{color:#a00000;font-style:italic;}.keep{page-break-inside:avoid;break-inside:avoid;}</style></head><body><main class='permit'><table class='header'><tr>${sealCellHtml}<td class='department'>${deptLines}</td><td class='inspection'><h2>Required Inspections</h2><div class='subcat'>${inspectionSubcat}</div><div class='items'>\${${inspectionItemsField}}</div></td></tr></table><div class='title'>${escapeHtml(permitLabel.toUpperCase())} PERMIT</div><table class='details'><tr><td class='label'>Permit No.</td><td class='value'>\${GENERATED_APPLICATION_NUMBER}</td><td class='label'>Construction Cost</td><td class='value'>\${${costToken}}</td></tr><tr><td class='label'>Building Location</td><td class='value wide-value' colspan='3'>\${SiteAddress}</td></tr><tr><td class='label'>Map Block Lot</td><td class='value'>\${SiteMBL}</td><td class='label'>Expiration Date</td><td class='value'>\${ExpiresOn}</td></tr><tr><td class='label'>Applicant Name</td><td class='value'>\${AppName}</td>${occupancyCells}</tr><tr><td class='label'>Type of Work</td><td class='value' colspan='3'>\${${workTypeToken}}</td></tr><tr><td class='label'>Work Description</td><td class='value' colspan='3'>\${${workDescToken}}</td></tr>${plumbingRows}</table><table class='owners'><tr><th>Owner Name</th><th>Address</th><th>Phone No.</th></tr><tr><td>\${OwnerName}</td><td>\${OwnerAddress}, \${OwnerCity}, \${OwnerState} \${OwnerZip}</td><td>\${OwnerPhone}</td></tr></table><table class='contractors'><thead><tr><th class='company'>Contractor / Company Name</th><th class='address'>Address</th><th class='phone'>Phone No.</th><th class='email'>Email</th><th class='lictype'>Lic. Type</th><th class='licno'>Lic. No.</th><th class='expiry'>Lic. Exp.</th></tr></thead><tbody><tr><td class='flow'>${contractorNameSpans}</td><td class='flow'><span>\${ConAddress}</span><span>\${ConCity}, \${ConState} \${ConZip}</span></td><td>\${ConPhone}</td><td>\${ConEmail}</td><td class='flow'><span>\${BusLicType}</span><span>\${ConLicType}</span></td><td class='flow'><span>\${BusLicNum}</span><span>\${ConLicNum}</span></td><td class='flow'><span>\${BusLicExpDate}</span><span>\${ConLicExpDate}</span></td></tr></tbody></table><div class='declaration'>${declarationText}</div><div class='conditions'>&nbsp;</div><div class='notice'>${noticeText}</div><table class='footer'><tr><td class='signature'><div class='signature-image'>\${PermitIssuer_imagePath}</div><div class='signature-line'>\${PermitIssuer}</div><div class='signature-label'>${signatureLabel}</div><div class='issue-date'>Date Issued: <span style='color:#a00000;font-style:italic'>\${PermitIssueDate}</span></div></td><td><table class='payments'><tr><th class='c-date'>${payHeaders[0]}</th><th class='c-amt'>${payHeaders[1]}</th><th class='c-rcpt'>${payHeaders[2]}</th><th class='c-type'>${payHeaders[3]}</th></tr><tr><td>\${PAID_DATE}</td><td>\${TOTAL_FEES_PAID}</td><td>\${RECEIPT_NUMBER}</td><td></td></tr></table></td></tr></table></main></body></html>`;
+}
+
 /** Build Assign Inspector, Issue Permit, Generate Application Number, Print Template, and Permit Issued Email. */
-function buildIssuePermitActivities(issueData, permitLabel, footerName, nextActivityName, includeDeniedNodes) {
+function buildIssuePermitActivities(issueData, permitLabel, town, department, footerName, nextActivityName, includeDeniedNodes, formFieldNames, opts = {}) {
     if (!issueData) return [];
 
-    const printActivityName = `${permitLabel} Permit`;
-    const inspectorOpts = (issueData.inspectors || []).map((name) => ({ Label: name, Value: name }));
-    const prefix = issueData.permitPrefix || `${permitLabel.slice(0, 1).toUpperCase()}-`;
+    const printActivityName = /\bpermit$/i.test(permitLabel) ? permitLabel : `${permitLabel} Permit`;
+    const prefix = inferTradePrefix(permitLabel, issueData.permitPrefix);
     const numberPrefixCriteria = JSON.stringify([
         {
             Value: `"${prefix}" & RIGHT(\${CURRENT_YEAR},2) & "-"`,
@@ -1921,25 +3201,32 @@ function buildIssuePermitActivities(issueData, permitLabel, footerName, nextActi
         },
     ]);
 
-    const printHtml = issueData.printHtml ||
-        `<html><body><h2>${permitLabel} Permit</h2><p>Permit No: \${GENERATED_APPLICATION_NUMBER}</p><p>Address: \${SiteAddress}</p><p>Owner: \${OwnerName}</p><p>Applicant: \${AppName}</p><p>Issued On: \${PermitIssueDate}</p></body></html>`;
+    const inspectionItemsField = `${toPascalIdentifier(permitLabel)}InspectionItems`;
+    const printHtml = buildPermitPrintTemplateHtml({
+        issueData,
+        permitLabel,
+        town,
+        department,
+        inspectionItemsField,
+        formFieldNames,
+    });
 
     const activities = [
         {
-            ActivityName: "Assign Inspector (Optional)",
+            ActivityName: "Assign Inspector(Optional)",
             Type: "optional-complete",
             RoleName: "Building Staff - No Payment",
             Category: "Inspections",
             HelpText: null,
             VisibleToApplicant: false,
-            Routes: [{ Name: "Route Assign Inspector (Optional)", ToActivity: "Assign Inspector", Conditions: [] }],
+            Routes: [{ Name: "Route Optional to Complete", ToActivity: "Assign Inspector", Conditions: [] }],
         },
         {
             ActivityName: "Assign Inspector",
             Category: "Inspections",
             Type: "form",
             RoleName: "Building Staff - No Payment",
-            Description: "Assign Inspectors",
+            Description: "Assign Inspector",
             VisibleToApplicant: false,
             Fields: [
                 {
@@ -1949,7 +3236,6 @@ function buildIssuePermitActivities(issueData, permitLabel, footerName, nextActi
                     Required: false,
                     CustomListName: `Inspectors - ${permitLabel}`,
                     MatchedTemplateCode: "AssignedInspector",
-                    ...(inspectorOpts.length > 0 ? { Options: inspectorOpts } : {}),
                 },
             ],
             Routes: [{ Name: "Continue", ToActivity: "Issue Permit", Conditions: [] }],
@@ -2054,13 +3340,25 @@ function buildIssuePermitActivities(issueData, permitLabel, footerName, nextActi
         {
             ActivityName: "Permit Issued Email",
             Type: "email",
-            Category: "Issue Permit",
             Subject: "Permit Issued",
             Body: "<p>Dear ${AppName},</p><p>Your payment has been received and your permit has been successfully issued.</p><p>Please find the approved permit attached to this email. Keep a copy of the permit available at the construction site at all times during work.</p>",
             EmailFooterName: footerName,
             SendEmailToApplicant: true,
             Attachments: [{ PrintTemplateActivityName: printActivityName, Type: "printtemplate" }],
-            Routes: [{ Name: "Continue", ToActivity: nextActivityName, Conditions: [] }],
+            Routes: opts.includeAmendment
+                ? [
+                    {
+                        Name: "Route to Amendment to Existing Permit (Optional)",
+                        ToActivity: "Amendment to Existing Permit (Optional)",
+                        Conditions: [],
+                    },
+                    {
+                        Name: `Route to ${nextActivityName}`,
+                        ToActivity: nextActivityName,
+                        Conditions: [],
+                    },
+                ]
+                : [{ Name: "Continue", ToActivity: nextActivityName, Conditions: [] }],
         },
     ];
 
@@ -2150,44 +3448,833 @@ function buildInspectionActivities(inspectionTypes, permitLabel, completeActivit
     return [selectActivity, ...callActivities];
 }
 
-/** Combine scraped back-office blocks (Sign-off, Set Fee, Issue Permit, Inspections) into chained activities. */
-function buildBackOfficeWorkflowActivities(backOffice, opts = {}) {
+/** Build Permit Amendment track (Optional -> Form -> Amendment List -> Sign-offs -> Fee -> Payment -> Amended Permit -> Loop). */
+function buildAmendmentActivities(signOffDepts, permitLabel, department, footerName, printHtml, endActivityName = "End") {
+    const cleanDepts = Array.from(new Set((signOffDepts || []).map((d) => String(d).trim()).filter(Boolean)));
+    const depts = cleanDepts.length > 0 ? cleanDepts : ["Building"];
+    const deptOptions = depts.map((d) => ({ Label: d, Value: d }));
+
+    const activities = [
+        {
+            ActivityName: "Amendment to Existing Permit (Optional)",
+            Category: "Review and Approval",
+            Type: "optional-complete",
+            RoleName: "Reviewer",
+            VisibleToApplicant: true,
+            Routes: [{ Name: "Continue to Amendment to Existing Permit", ToActivity: "Amendment to Existing Permit", Conditions: [] }],
+        },
+        {
+            ActivityName: "Amendment to Existing Permit",
+            Type: "form",
+            RoleName: "Building Staff - No Payment",
+            Category: "Amendment",
+            Description: `Record an amendment to an existing ${permitLabel} permit.`,
+            VisibleToApplicant: false,
+            Fields: [
+                {
+                    Label: "Amendment Description",
+                    Name: "AmendmentDesc",
+                    MatchedTemplateCode: "AmendmentDesc",
+                    Type: "textarea",
+                    Required: false,
+                    DBField: "",
+                    DBTable: "",
+                    HelpText: "Describe the changes requested for the existing permit.",
+                },
+                {
+                    Label: "Amendment Date",
+                    Name: "AmendDate",
+                    MatchedTemplateCode: "AmendDate",
+                    Type: "date",
+                    Required: false,
+                    DBField: "",
+                    DBTable: "",
+                },
+                {
+                    Label: "Amended Cont Cost ($)",
+                    Type: "currency",
+                    HelpText: "Amended Construction Cost ($)",
+                    Name: "AmendedConstructionCost",
+                    Required: false,
+                    DBField: null,
+                    DBTable: null,
+                    MinValue: 0,
+                    MinLength: 0,
+                    MatchedTemplateCode: "AmendedConstructionCost",
+                },
+            ],
+            Routes: [{ Name: "Submit", ToActivity: "Amendment List", Conditions: [] }],
+        },
+        {
+            ActivityName: "Amendment List",
+            Category: "Amendment",
+            RoleName: "Building Staff - No Payment",
+            Fields: [
+                {
+                    Label: "Sign-off List",
+                    Type: "checkbox",
+                    Name: "AssignAmendmentSignOff",
+                    Required: false,
+                    DBField: null,
+                    DBTable: null,
+                    MinValue: 0,
+                    MinLength: 0,
+                    MatchedTemplateCode: "AssignAmendmentSignOff",
+                    Options: deptOptions,
+                },
+                {
+                    Label: "Date Assigned",
+                    Type: "today",
+                    AllowEdit: false,
+                    Name: "DateSignoffAssigned",
+                    Required: false,
+                    DBField: null,
+                    DBTable: null,
+                    MatchedTemplateCode: "DateSignoffAssigned",
+                },
+            ],
+            Routes: [
+                ...depts.map((dept) => ({
+                    Name: `${dept} Email Route`,
+                    ToActivity: `${dept} Amendment Email`,
+                    Conditions: [{ Field: "AssignAmendmentSignOff", Operator: "CONTAINS", Value: dept }],
+                })),
+                {
+                    Name: "Amendment Condition",
+                    ToActivity: "Amendment Fee",
+                    IsOtherwise: true,
+                    Conditions: [],
+                },
+            ],
+        },
+    ];
+
+    for (const dept of depts) {
+        activities.push(
+            {
+                ActivityName: `${dept} Amendment Email`,
+                Type: "email",
+                Description: `Send amendment review email to ${dept}`,
+                RoleRecipients: [`${dept} Sign-off`],
+                To: [],
+                CC: [],
+                BCC: [],
+                Subject: "Amendment Sign-off Required (${WORKFLOW_NAME})",
+                Body: "<p>An amendment has been requested for an existing permit. Please review and approve.</p>",
+                EmailFooterName: footerName,
+                Routes: [{ Name: `${dept} Route`, ToActivity: `${dept} Amendment`, Conditions: [] }],
+            },
+            {
+                ActivityName: `${dept} Amendment`,
+                Category: "Amendment",
+                Type: "signoff",
+                RoleName: `${dept} Sign-off`,
+                Fields: [],
+                Routes: [{ Name: "Route to Amendments Complete Email", ToActivity: "Amendments Complete Email", Conditions: [] }],
+            }
+        );
+    }
+
+    activities.push(
+        {
+            ActivityName: "Amendments Complete Email",
+            Type: "email",
+            Description: "Amendment review completion notification",
+            RoleRecipients: ["Building Staff - No Payment"],
+            EmailFooterName: footerName,
+            To: [],
+            CC: [],
+            BCC: [],
+            Subject: "Amendment Review Complete",
+            Body: "<p>All department reviews for the amendment are complete.</p>",
+            Routes: [{ Name: "Route to Amendment Fee", ToActivity: "Amendment Fee", Conditions: [] }],
+            Fields: [],
+        },
+        {
+            ActivityName: "Amendment Fee",
+            Category: "Amendment",
+            Type: "form",
+            RoleName: "Building Staff - Payment",
+            Description: "Configure amendment fee before payment",
+            Fields: [
+                {
+                    Name: "AmendmentFeeTotal",
+                    Label: "Amendment Fee",
+                    MatchedTemplateCode: "AmendmentFeeTotal",
+                    Type: "fee",
+                    FeeRecipient: department,
+                    FeeRecipientMode: "FromList",
+                    PaymentAccountName: "UniBank",
+                    AllowEdit: true,
+                    Required: true,
+                    FormulaOutputs: [{ Value: "0", IsOtherwise: true }],
+                },
+            ],
+            Routes: [{ Name: "Route to Amendment Payment", ToActivity: "Amendment Payment", Conditions: [] }],
+        },
+        {
+            ActivityName: "Amendment Payment",
+            Type: "payment",
+            Category: "Amendment",
+            AutoContinue: true,
+            AllowMultiplePayments: true,
+            Description: "Collect amendment fees",
+            Fields: [],
+            Routes: [{ Name: "Payment Complete", ToActivity: "Amended Permit", Conditions: [] }],
+        },
+        {
+            ActivityName: "Amended Permit",
+            Type: "printtemplate",
+            Category: "Issue Permit",
+            RoleName: "Building Staff - No Payment",
+            Description: `Generate the amended ${permitLabel} permit document.`,
+            AutoContinue: true,
+            VisibleToApplicant: true,
+            DocumentNameFormula: [{ Value: "Amended Permit", IsOtherwise: true }],
+            MigrationHTMLTemplate: printHtml,
+            Fields: [],
+            Routes: [{ Name: "Complete", ToActivity: "Amended Permit Issued Email", Conditions: [] }],
+        },
+        {
+            ActivityName: "Amended Permit Issued Email",
+            Type: "email",
+            Subject: "Amended Permit Issued",
+            Body: "<p>Dear ${AppName},</p><p>Your Amended Permit has been successfully issued. Please find the Amended Permit attached to this email.</p>",
+            EmailFooterName: footerName,
+            SendEmailToApplicant: true,
+            Attachments: [{ PrintTemplateActivityName: "Amended Permit", Type: "printtemplate" }],
+            To: [],
+            CC: [],
+            BCC: [],
+            RoleRecipients: [],
+            Routes: [{ Name: "Continue", ToActivity: "Additional Amendments", Conditions: [] }],
+        },
+        {
+            ActivityName: "Additional Amendments",
+            Type: "form",
+            Category: "Amendment",
+            RoleName: "Building Staff - No Payment",
+            Fields: [
+                {
+                    Label: "Add another Amendment?",
+                    Type: "radio",
+                    Name: "AdditionalAmendments",
+                    Required: true,
+                    DBField: null,
+                    DBTable: null,
+                    MatchedTemplateCode: "AdditionalAmendments",
+                    Options: [
+                        { Label: "Yes", Value: "Yes" },
+                        { Label: "No", Value: "No" },
+                        { Label: "May be", Value: "May be" },
+                    ],
+                },
+            ],
+            Routes: [
+                {
+                    Name: "Go to Optional Amendment",
+                    RouteActivity: "Amendment or End",
+                    ToActivity: "Amendment to Existing Permit (Optional)",
+                    LogicalOperator: "ANY",
+                    Conditions: [
+                        { Field: "AdditionalAmendments", Operator: "CONTAINS", Value: "Yes" },
+                        { Field: "AdditionalAmendments", Operator: "CONTAINS", Value: "May be" },
+                    ],
+                },
+                {
+                    Name: `Go to ${endActivityName}`,
+                    RouteActivity: "Amendment or End",
+                    ToActivity: endActivityName,
+                    IsOtherwise: true,
+                    Conditions: [],
+                },
+            ],
+        }
+    );
+
+    return activities;
+}
+
+/** Build Certificate of Occupancy print HTML dynamically from scraped PermitEyes CO DOM. */
+function buildDynamicCOPrintTemplateHtml(coData, fallbackPrintMeta, town, department, formFieldNames) {
+    const meta = coData || {};
+    const sealUrl = meta.sealUrl || fallbackPrintMeta?.sealUrl || "";
+    const deptLines = (meta.departmentLines?.length ? meta.departmentLines : fallbackPrintMeta?.departmentLines) || [
+        `Town of ${town}`,
+        `${department} Department`,
+    ];
+    const hasField = (n) => formFieldNames instanceof Set && formFieldNames.has(n);
+    const controls = meta.controls || [];
+    const coNumCtrl = controls.find((c) => /UseAndOccupancy|CONumber/i.test(c.name || c.id || ""));
+    const coNumName = coNumCtrl ? (coNumCtrl.name || coNumCtrl.id) : "CONumber";
+    const dateCtrl = controls.find((c) => c.isDatePicker || /IssueDate/i.test(c.name || c.id || ""));
+    const dateName = dateCtrl ? (dateCtrl.name || dateCtrl.id) : "COIssueDate";
+    const sigCtrl = controls.find((c) => c.tag === "select" || /Signature|Issuer/i.test(c.name || c.id || ""));
+    const sigName = sigCtrl ? (sigCtrl.name || sigCtrl.id) : "COCSignature";
+
+    const midControls = controls.filter((c) => {
+        const n = c.name || c.id || "";
+        return n && n !== coNumName && n !== dateName && n !== sigName;
+    });
+
+    const locExpr = hasField("SiteUnitNo")
+        ? "${SiteAddress} (Unit No: ${SiteUnitNo})"
+        : "${SiteAddress}";
+    const briefExpr = hasField("BriefDescription") ? "${BriefDescription}" : (hasField("WorkDescription") ? "${WorkDescription}" : "");
+    const buildingTypeExpr = hasField("ProposedUse") ? "${ProposedUse}" : "";
+
+    const logoBlock = sealUrl ? `<div style="width:120px;"><img src="${sealUrl}" style="width:95px;height:95px;object-fit:contain;" /></div>` : "";
+    const deptHtml = deptLines
+        .map((line, i) => `<div style="font-weight:bold;${i === 0 ? "font-size:17px;" : i === 1 ? "font-size:13px;font-style:italic;" : "font-size:11px;font-style:italic;"}">${line}</div>`)
+        .join("");
+
+    const midRowsHtml = midControls
+        .map((c) => {
+            const n = c.name || c.id;
+            const lbl = String(c.label || n).replace(/:\s*$/, "").trim();
+            return `<tr><td style="width:22%;font-size:11px;padding:4px 0;vertical-align:top;">${lbl}:</td><td style="width:78%;color:#993333;font-weight:bold;font-style:italic;font-size:11px;border-bottom:1px solid #999;padding:4px 6px;">\${${n}}</td></tr>`;
+        })
+        .join("");
+
+    return (
+        `<div style="font-family:Arial,Helvetica,sans-serif;border:1px solid #000;padding:16px 20px;color:#000;font-size:11px;">` +
+        `<div style="display:flex;align-items:center;justify-content:center;gap:28px;margin-bottom:12px;">` +
+        `${logoBlock}<div style="text-align:center;">${deptHtml}</div></div>` +
+        `<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">` +
+        `<tr><td style="width:16%;font-weight:bold;">CO #:</td><td style="width:34%;color:#993333;font-weight:bold;font-style:italic;background:#f2f2f2;padding:3px 6px;">\${${coNumName}}</td><td style="width:50%;"></td></tr>` +
+        `</table>` +
+        `<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">` +
+        `<tr><td style="width:14%;font-weight:bold;vertical-align:top;">APPLICANT:</td><td style="width:36%;color:#993333;font-weight:bold;font-style:italic;vertical-align:top;">\${AppName}<br/>\${ApplicantAddress}, \${AppCity} \${AppState} \${AppZip}</td>` +
+        `<td style="width:12%;font-weight:bold;vertical-align:top;">OWNER:</td><td style="width:38%;color:#993333;font-weight:bold;font-style:italic;vertical-align:top;">\${OwnerName}<br/>\${OwnerAddress}, \${OwnerCity}, \${OwnerState} \${OwnerZip}</td></tr>` +
+        `<tr><td style="font-weight:bold;padding-top:6px;">LOCATION:</td><td style="color:#993333;font-weight:bold;font-style:italic;padding-top:6px;">${locExpr}</td>` +
+        `<td style="font-weight:bold;padding-top:6px;">PARCEL ID:</td><td style="color:#993333;font-weight:bold;font-style:italic;padding-top:6px;">\${SiteMBL}</td></tr>` +
+        `</table>` +
+        `<h2 style="text-align:center;margin:12px 0 8px;font-size:16px;font-weight:bold;">${meta.certTitle || "Certificate of Use and Occupancy"}</h2>` +
+        `<p style="margin:6px 0 8px;">${meta.certifyingText || "THIS IS TO CERTIFY that the property described above with an occupancy and/or use has been subject to the work hereinafter described:"}</p>` +
+        `<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">` +
+        `${midRowsHtml}` +
+        `${buildingTypeExpr ? `<tr><td style="width:22%;font-size:11px;padding:4px 0;">Building Type:</td><td style="width:78%;color:#993333;font-weight:bold;font-style:italic;padding:4px 6px;">${buildingTypeExpr}</td></tr>` : ""}` +
+        `${briefExpr ? `<tr><td style="width:22%;font-size:11px;padding:4px 0;">Description:</td><td style="width:78%;color:#993333;font-weight:bold;font-style:italic;padding:4px 6px;">${briefExpr}</td></tr>` : ""}` +
+        `</table>` +
+        `<p style="margin:8px 0 12px;">${meta.complianceText || "Said work has been found to be in substantial compliance with all State Fire Prevention and Building Codes, Submitted Plans, and Specifications on file."}</p>` +
+        `<table style="width:100%;border-collapse:collapse;margin-top:16px;">` +
+        `<tr><td style="width:14%;font-weight:bold;">Date Issued:</td><td style="width:30%;color:#993333;font-weight:bold;background:#f2f2f2;padding:3px 6px;">\${${dateName}}</td>` +
+        `<td style="width:20%;font-weight:bold;text-align:right;padding-right:8px;">${sigCtrl?.label || `${town} Code Enforcement`}</td>` +
+        `<td style="width:36%;border-bottom:1px solid #999;text-align:center;"><img src="\${${sigName}_imagePath}" style="max-height:42px;object-fit:contain;" /></td></tr>` +
+        `</table></div>`
+    );
+}
+
+/** Build Certificate of Occupancy (dynamic from DOM when scraped, or Millville fallback). */
+function buildIssueCOActivities(issueCOData, town, department, footerName, endActivityName = "End", fallbackPrintMeta = null, formFieldNames = new Set()) {
+    const issueCoVisible = [{ Field: "IssueCO", Operator: "IS", Value: "Issue CO" }];
+
+    if (issueCOData && Array.isArray(issueCOData.controls) && issueCOData.controls.length > 0) {
+        const dynamicFields = [
+            {
+                Label: "Issue CO or N/A",
+                Name: "IssueCO",
+                MatchedTemplateCode: "IssueCO",
+                Type: "radio",
+                Required: true,
+                Options: [{ Label: "Issue CO", Value: "Issue CO" }, { Label: "N/A", Value: "N/A" }],
+            },
+        ];
+
+        for (const ctrl of issueCOData.controls) {
+            const name = ctrl.name || ctrl.id;
+            if (!name || name === "IssueCO") continue;
+            const rawLbl = String(ctrl.label || name).replace(/\*|:\s*$/g, "").trim() || name;
+
+            if (ctrl.readOnly && /UseAndOccupancy|CONumber/i.test(name)) {
+                dynamicFields.push({
+                    Label: rawLbl,
+                    Name: name,
+                    MatchedTemplateCode: name,
+                    Type: "calculated",
+                    Required: false,
+                    AllowEdit: false,
+                    ConditionallyVisible: issueCoVisible,
+                    OutputFormat: "General",
+                    FormulaOutputs: [
+                        { Value: '${GENERATED_APPLICATION_NUMBER} & "-CO"', Conditions: issueCoVisible },
+                        { Value: "", IsOtherwise: true },
+                    ],
+                });
+            } else if (ctrl.isDatePicker || /IssueDate/i.test(name)) {
+                dynamicFields.push({
+                    Label: rawLbl,
+                    Name: name,
+                    MatchedTemplateCode: name,
+                    Type: "today",
+                    Required: Boolean(ctrl.required),
+                    ConditionallyVisible: issueCoVisible,
+                });
+            } else if (ctrl.tag === "select") {
+                dynamicFields.push({
+                    Label: rawLbl,
+                    Name: name,
+                    MatchedTemplateCode: name,
+                    Type: "dropdown",
+                    Required: Boolean(ctrl.required),
+                    CustomListName: "Issue Permit Building",
+                    ConditionallyVisible: issueCoVisible,
+                    Options: (ctrl.options || []).map((o) => ({ Label: o, Value: o })),
+                });
+            } else if (ctrl.tag === "textarea") {
+                dynamicFields.push({
+                    Label: rawLbl,
+                    Name: name,
+                    MatchedTemplateCode: name,
+                    Type: "textarea",
+                    Required: Boolean(ctrl.required),
+                    ConditionallyVisible: issueCoVisible,
+                });
+            } else if (ctrl.type === "radio" || ctrl.type === "checkbox") {
+                dynamicFields.push({
+                    Label: rawLbl,
+                    Name: name,
+                    MatchedTemplateCode: name,
+                    Type: ctrl.type,
+                    Required: Boolean(ctrl.required),
+                    ConditionallyVisible: issueCoVisible,
+                    Options: (ctrl.options || [{ Label: "Yes", Value: "Yes" }]).map((o) => ({ Label: o, Value: o })),
+                });
+            } else {
+                dynamicFields.push({
+                    Label: rawLbl,
+                    Name: name,
+                    MatchedTemplateCode: name,
+                    Type: "text",
+                    Required: Boolean(ctrl.required),
+                    ConditionallyVisible: issueCoVisible,
+                });
+            }
+        }
+
+        const coHtml = buildDynamicCOPrintTemplateHtml(issueCOData, fallbackPrintMeta, town, department, formFieldNames);
+        const coTypeCtrl = issueCOData.controls.find((c) => /^CoType$/i.test(c.name || c.id || ""));
+
+        const result = [
+            {
+                ActivityName: "Issue CO",
+                Type: "form",
+                RoleName: "Building Staff - No Payment",
+                Category: "CO Issue Certificate",
+                Description: "Details to issue certificate",
+                ResponsibleRole: "Building Staff - No Payment",
+                VisibleToApplicant: false,
+                Fields: dynamicFields,
+                Routes: coTypeCtrl
+                    ? [
+                        { Name: "Route For Permanent CO", ToActivity: "Certificate of Occupancy", Conditions: [{ Field: "CoType", Operator: "IS", Value: "Permanent" }] },
+                        { Name: "Route For Temporary CO", ToActivity: "Temporary CO Issuance", Conditions: [{ Field: "CoType", Operator: "IS", Value: "Temporary" }] },
+                        { Name: "Otherwise", ToActivity: endActivityName, IsOtherwise: true, Conditions: [] },
+                    ]
+                    : [
+                        { Name: "Route to Certificate of Occupancy", ToActivity: "Certificate of Occupancy", Conditions: issueCoVisible },
+                        { Name: "Otherwise", ToActivity: endActivityName, IsOtherwise: true, Conditions: [] },
+                    ],
+            },
+            {
+                ActivityName: "Certificate of Occupancy",
+                Type: "printtemplate",
+                Category: "CO Issue Certificate",
+                RoleName: "Building Staff - No Payment",
+                Description: "Generate Certificate of Occupancy Document",
+                AutoContinue: true,
+                DocumentNameFormula: [{ Value: issueCOData.certTitle || "Certificate of Occupancy", IsOtherwise: true }],
+                MigrationHTMLTemplate: coHtml,
+                Fields: [],
+                Routes: [{ Name: "Complete", ToActivity: "Issue Certificate Email", Conditions: [] }],
+            },
+            {
+                ActivityName: "Issue Certificate Email",
+                Type: "email",
+                Subject: "CO Issue Certificate",
+                Body: "<p>Dear ${AppName},</p><p>Your Certificate of Occupancy has been successfully generated and attached to this email.</p>",
+                EmailFooterName: footerName,
+                SendEmailToApplicant: true,
+                Attachments: [{ PrintTemplateActivityName: "Certificate of Occupancy", Type: "printtemplate" }],
+                Routes: [{ Name: "Process End For CO", ToActivity: endActivityName, Conditions: [] }],
+                To: [],
+                CC: [],
+                BCC: [],
+                RoleRecipients: [],
+            },
+        ];
+
+        if (coTypeCtrl) {
+            result.push(
+                {
+                    ActivityName: "Temporary CO Issuance",
+                    Type: "printtemplate",
+                    Category: "CO Issue Certificate",
+                    RoleName: "Building Staff - No Payment",
+                    Description: "Generate Temporary CO Document",
+                    AutoContinue: true,
+                    DocumentNameFormula: [{ Value: "Temporary CO Issuance", IsOtherwise: true }],
+                    MigrationHTMLTemplate: coHtml,
+                    Fields: [],
+                    Routes: [{ Name: "Complete", ToActivity: "Temporary CO Issued Email", Conditions: [] }],
+                },
+                {
+                    ActivityName: "Temporary CO Issued Email",
+                    Type: "email",
+                    Subject: "Temporary CO Issued",
+                    Body: "<p>Your temporary CO has been issued.</p>",
+                    EmailFooterName: footerName,
+                    SendEmailToApplicant: true,
+                    Attachments: [{ PrintTemplateActivityName: "Temporary CO Issuance", Type: "printtemplate" }],
+                    Routes: [{ Name: "Back to Issue CO", ToActivity: "Issue CO", Conditions: [] }],
+                    To: [],
+                    CC: [],
+                    BCC: [],
+                    RoleRecipients: [],
+                }
+            );
+        }
+
+        result.push({
+            ActivityName: endActivityName,
+            Type: "End",
+            Description: "End of workflow",
+            AutoSubmit: true,
+            Fields: [],
+            Reason: "Completed",
+            Routes: [],
+        });
+
+        return result;
+    }
+
+    const occupantRows = [
+        {
+            Cells: [
+                { StaticText: "Story", ColSpan: 1, RowSpan: 1 },
+                { StaticText: "Capacity", ColSpan: 1, RowSpan: 1 },
+                { StaticText: "Story", ColSpan: 1, RowSpan: 1 },
+                { StaticText: "Capacity", ColSpan: 1, RowSpan: 1 },
+            ],
+        },
+    ];
+    for (let i = 1; i <= 5; i += 2) {
+        const rightIdx = i === 5 ? null : i + 1;
+        if (i === 1) {
+            occupantRows.push({
+                Cells: [
+                    { Entity: { Name: "story1", Label: "Story", Type: "text", Required: false, MatchedTemplateCode: "story1" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "Capacity1", Label: "Capacity", Type: "text", Required: false, MatchedTemplateCode: "Capacity1" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "story", Label: "Story", Type: "text", Required: false, MatchedTemplateCode: "story" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "Capacity", Label: "Capacity", Type: "text", Required: false, MatchedTemplateCode: "Capacity" }, ColSpan: 1, RowSpan: 1 },
+                ],
+            });
+            continue;
+        }
+        if (rightIdx && i === 3) {
+            occupantRows.push({
+                Cells: [
+                    { Entity: { Name: "story2", Label: "Story", Type: "text", Required: false, MatchedTemplateCode: "story2" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "Capacity2", Label: "Capacity", Type: "text", Required: false, MatchedTemplateCode: "Capacity2" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "story3", Label: "Story", Type: "text", Required: false, MatchedTemplateCode: "story3" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "Capacity3", Label: "Capacity", Type: "text", Required: false, MatchedTemplateCode: "Capacity3" }, ColSpan: 1, RowSpan: 1 },
+                ],
+            });
+            occupantRows.push({
+                Cells: [
+                    { Entity: { Name: "story4", Label: "Story", Type: "text", Required: false, MatchedTemplateCode: "story4" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "Capacity4", Label: "Capacity", Type: "text", Required: false, MatchedTemplateCode: "Capacity4" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "story5", Label: "Story", Type: "text", Required: false, MatchedTemplateCode: "story5" }, ColSpan: 1, RowSpan: 1 },
+                    { Entity: { Name: "Capacity5", Label: "Capacity", Type: "text", Required: false, MatchedTemplateCode: "Capacity5" }, ColSpan: 1, RowSpan: 1 },
+                ],
+            });
+            break;
+        }
+    }
+
+    const coHtml = `<div style='font-family:Arial,Helvetica,sans-serif;border:1px solid #000;padding:12px;'><h3>Town of ${town} - ${department} Department</h3><h2>Certificate of Occupancy</h2><p><b>Cert #:</b> \${CONumber} | <b>Permit #:</b> \${GENERATED_APPLICATION_NUMBER}</p><p><b>Address:</b> \${SiteAddress} | <b>Business:</b> \${BusinessName}</p><p><b>Use Group:</b> \${groupClassification} | <b>Const Type:</b> \${constType}</p><p><b>Issued:</b> \${IssueCoDate} | <b>Issuer:</b> \${COIssuer}</p><p><b>Conditions:</b> \${ConditionalStatements}</p></div>`;
+
+    return [
+        {
+            ActivityName: "Issue CO",
+            Type: "form",
+            RoleName: "Building Staff - No Payment",
+            Category: "CO Issue Certificate",
+            Description: "Details to issue certificate",
+            ResponsibleRole: "Building Staff - No Payment",
+            VisibleToApplicant: false,
+            Fields: [
+                { Label: "Issue CO Date", Name: "IssueCoDate", MatchedTemplateCode: "IssueCoDate", Type: "today", Required: false },
+                {
+                    Label: "Issue CO or N/A",
+                    Name: "IssueCO",
+                    MatchedTemplateCode: "IssueCO",
+                    Type: "radio",
+                    Required: true,
+                    Options: [{ Label: "Issue CO", Value: "Issue CO" }, { Label: "N/A", Value: "N/A" }],
+                },
+                {
+                    Label: "Who is issuing the CO",
+                    Name: "COIssuer",
+                    MatchedTemplateCode: "COIssuer",
+                    Type: "dropdown",
+                    Required: true,
+                    CustomListName: "Issue Permit Building",
+                    ConditionallyVisible: issueCoVisible,
+                    Options: [{ Label: "Building Inspector", Value: "Building Inspector" }],
+                },
+                { Label: "Business Name", Name: "BusinessName", MatchedTemplateCode: "BusinessName", Type: "text", Required: false },
+                {
+                    Label: "What type of CO",
+                    Name: "CoType",
+                    MatchedTemplateCode: "CoType",
+                    Type: "radio",
+                    Required: true,
+                    ConditionallyVisible: issueCoVisible,
+                    Options: [{ Label: "Temporary", Value: "Temporary" }, { Label: "Permanent", Value: "Permanent" }],
+                },
+                {
+                    Name: "DesignOccupantLoad",
+                    Label: "Design Occupant load",
+                    HelpText: "Design Occupant load per floor/space",
+                    Type: "table",
+                    Required: false,
+                    TableLayout: { Rows: occupantRows },
+                },
+                { Label: "Use Group", Name: "groupClassification", MatchedTemplateCode: "groupClassification", Type: "text", Required: false },
+                { Label: "Construction Type", Name: "constType", MatchedTemplateCode: "constType", Type: "text", Required: false },
+                {
+                    Label: "Use & Occupancy Cert #",
+                    HelpText: "Certificate of Use and Occupancy #",
+                    Name: "CONumber",
+                    MatchedTemplateCode: "CONumber",
+                    Type: "calculated",
+                    Required: false,
+                    AllowEdit: false,
+                    VisibleToUser: false,
+                    OutputFormat: "General",
+                    FormulaOutputs: [
+                        { Value: '${GENERATED_APPLICATION_NUMBER} & "-PCO"', Conditions: [{ Field: "CoType", Operator: "IS", Value: "Permanent" }] },
+                        { Value: '${GENERATED_APPLICATION_NUMBER} & "-TCO"', Conditions: [{ Field: "CoType", Operator: "IS", Value: "Temporary" }] },
+                        { Value: "", IsOtherwise: true },
+                    ],
+                },
+                {
+                    Label: "Automatic Sprinkler Sys",
+                    Name: "AutomaticSprinklerSystem",
+                    MatchedTemplateCode: "AutomaticSprinklerSystem",
+                    Type: "checkbox",
+                    Required: false,
+                    Options: [
+                        { Label: "Was Provided", Value: "Was Provided" },
+                        { Label: "Was not Provided", Value: "Was not Provided" },
+                        { Label: "Was required", Value: "Was required" },
+                        { Label: "Was not required", Value: "Was not required" },
+                    ],
+                },
+                {
+                    Label: "NFPA Sprinkler Compliance",
+                    Name: "NFPA",
+                    MatchedTemplateCode: "NFPA",
+                    Type: "checkbox",
+                    Required: false,
+                    Options: [{ Label: "13", Value: "13" }, { Label: "13R", Value: "13R" }, { Label: "13D", Value: "13D" }],
+                },
+                { Label: "Conditional Statements", Name: "ConditionalStatements", MatchedTemplateCode: "ConditionalStatements", Type: "textarea", Required: false },
+                {
+                    Label: "Expiry Date",
+                    Name: "expiryDate",
+                    MatchedTemplateCode: "expiryDate",
+                    Type: "date",
+                    Required: false,
+                    ConditionallyVisible: [{ Field: "CoType", Operator: "IS", Value: "Temporary" }],
+                },
+            ],
+            Routes: [
+                { Name: "Route For Permanent CO", ToActivity: "Certificate of Occupancy", Conditions: [{ Field: "CoType", Operator: "IS", Value: "Permanent" }] },
+                { Name: "Route For Temporary CO", ToActivity: "Temporary CO Issuance", Conditions: [{ Field: "CoType", Operator: "IS", Value: "Temporary" }] },
+                { Name: "Otherwise", ToActivity: endActivityName, IsOtherwise: true, Conditions: [] },
+            ],
+        },
+        {
+            ActivityName: "Certificate of Occupancy",
+            Type: "printtemplate",
+            Category: "CO Issue Certificate",
+            RoleName: "Building Staff - No Payment",
+            Description: "Generate Certificate of Occupancy Document",
+            AutoContinue: true,
+            DocumentNameFormula: [{ Value: "Certificate of Occupancy", IsOtherwise: true }],
+            MigrationHTMLTemplate: coHtml,
+            Fields: [],
+            Routes: [{ Name: "Complete", ToActivity: "Issue Certificate Email", Conditions: [] }],
+        },
+        {
+            ActivityName: "Temporary CO Issuance",
+            Type: "printtemplate",
+            Category: "CO Issue Certificate",
+            RoleName: "Building Staff - No Payment",
+            Description: "Generate Temporary CO Document",
+            AutoContinue: true,
+            DocumentNameFormula: [{ Value: "Temporary CO Issuance", IsOtherwise: true }],
+            MigrationHTMLTemplate: coHtml,
+            Fields: [],
+            Routes: [{ Name: "Complete", ToActivity: "Temporary CO Issued Email", Conditions: [] }],
+        },
+        {
+            ActivityName: "Temporary CO Issued Email",
+            Type: "email",
+            Subject: "Temporary CO Issued",
+            Body: "<p>Your temporary CO has been issued.</p>",
+            EmailFooterName: footerName,
+            SendEmailToApplicant: true,
+            Attachments: [{ PrintTemplateActivityName: "Temporary CO Issuance", Type: "printtemplate" }],
+            Routes: [{ Name: "Back to Issue CO", ToActivity: "Issue CO", Conditions: [] }],
+            To: [],
+            CC: [],
+            BCC: [],
+            RoleRecipients: [],
+        },
+        {
+            ActivityName: "Issue Certificate Email",
+            Type: "email",
+            Subject: "CO Issue Certificate",
+            Body: "<p>Dear ${AppName},</p><p>Your Certificate of Occupancy has been successfully generated and attached to this email.</p>",
+            EmailFooterName: footerName,
+            SendEmailToApplicant: true,
+            Attachments: [{ PrintTemplateActivityName: "Certificate of Occupancy", Type: "printtemplate" }],
+            Routes: [{ Name: "Process End For CO", ToActivity: endActivityName, Conditions: [] }],
+            To: [],
+            CC: [],
+            BCC: [],
+            RoleRecipients: [],
+        },
+        {
+            ActivityName: endActivityName,
+            Type: "End",
+            Description: "End of workflow",
+            AutoSubmit: true,
+            Fields: [],
+            Reason: "Completed",
+            Routes: [],
+        },
+    ];
+}
+
+/** Combine scraped back-office blocks in parallel reference topology (Declaration -> tracks -> Issue Permit -> Inspections -> Complete/CO). */
+function buildBackOfficePlan(backOffice, opts = {}) {
     const permitLabel = opts.permitLabel || "Permit";
     const department = opts.department || "Building";
     const town = opts.town || "Pembroke";
     const footerName = `${town} ${department} Footer`;
-    const completeName = opts.completeActivityName || "Application Approved";
+    const isFullBuildingPermit =
+        opts.includeBuildingLifecycle !== undefined
+            ? Boolean(opts.includeBuildingLifecycle)
+            : (/\bbuilding\b/i.test(permitLabel) && !/\b(sign|plumb|elect|mech|gas|septic|trench|solar|sheet metal|demolition)\b/i.test(permitLabel));
 
     const hasSignOff = Array.isArray(backOffice.signOffDepts) && backOffice.signOffDepts.length > 0;
+    const hasChecklist = Array.isArray(backOffice.checklistItems) && backOffice.checklistItems.length > 0;
     const hasFee = Array.isArray(backOffice.feeItems) && backOffice.feeItems.length > 0;
     const hasIssue = Boolean(backOffice.issuePermit);
     const hasInsp = Array.isArray(backOffice.inspections) && backOffice.inspections.length > 0;
+    const hasCO = Boolean(
+        opts.includeCO ?? (backOffice.issueCO || (isFullBuildingPermit && hasIssue && !backOffice.sourceApplicationUrl))
+    );
+    const useAmendment = Boolean(
+        (opts.includeAmendment ?? backOffice.hasAmendment) && hasIssue
+    );
 
-    if (!hasSignOff && !hasFee && !hasIssue && !hasInsp) return [];
+    if (!hasSignOff && !hasChecklist && !hasFee && !hasIssue && !hasInsp) {
+        return { activities: [], entryActivities: [], categories: null, numberPrefix: null, terminalActivityName: null };
+    }
 
-    const inspStart = hasInsp ? "Select Required Inspections" : completeName;
-    const issueStart = hasIssue ? "Assign Inspector (Optional)" : inspStart;
-    const feeStart = hasFee ? "Set Fee" : issueStart;
+    const useIssueCO = Boolean(hasCO || (isFullBuildingPermit && backOffice.hasCOStatus));
+    const terminalName = useIssueCO ? "End" : (opts.completeActivityName || "Application Approved");
+    const postInspTarget = useIssueCO ? "Issue CO" : terminalName;
+    const inspStart = hasInsp ? "Select Required Inspections" : postInspTarget;
+    const convergeTarget = hasIssue ? "Issue Permit" : inspStart;
 
     const activities = [];
-    // Include Denied Email + Denied once if either Sign-off Approval or Issue Permit routes to it.
+    const entryActivities = [];
     let deniedAdded = false;
+
     if (hasSignOff) {
-        activities.push(...buildSignOffActivities(backOffice.signOffDepts, footerName, feeStart, true));
+        entryActivities.push("Sign-off List");
+        activities.push(...buildSignOffActivities(backOffice.signOffDepts, footerName, convergeTarget, true));
         deniedAdded = true;
     }
+    if (hasChecklist) {
+        entryActivities.push("Checklist Items");
+        activities.push(...buildChecklistActivities(backOffice.checklistItems, permitLabel, footerName, convergeTarget));
+    }
     if (hasFee) {
-        activities.push(...buildFeeActivities(backOffice.feeItems, department, footerName, issueStart));
+        entryActivities.push("Set Fee");
+        activities.push(...buildFeeActivities(backOffice.feeItems, department, footerName, convergeTarget));
     }
     if (hasIssue) {
-        activities.push(
-            ...buildIssuePermitActivities(backOffice.issuePermit, permitLabel, footerName, inspStart, !deniedAdded)
+        entryActivities.push("Assign Inspector(Optional)");
+        const issueActs = buildIssuePermitActivities(
+            backOffice.issuePermit,
+            permitLabel,
+            town,
+            department,
+            footerName,
+            inspStart,
+            !deniedAdded,
+            opts.formFieldNames,
+            { includeAmendment: useAmendment }
         );
+        activities.push(...issueActs);
+        if (useAmendment) {
+            const printHtml = issueActs.find((a) => a.Type === "printtemplate")?.MigrationHTMLTemplate || "";
+            activities.push(
+                ...buildAmendmentActivities(backOffice.signOffDepts, permitLabel, department, footerName, printHtml, terminalName)
+            );
+        }
     }
     if (hasInsp) {
-        activities.push(...buildInspectionActivities(backOffice.inspections, permitLabel, completeName));
+        if (!hasSignOff && !hasChecklist && !hasFee && !hasIssue) {
+            entryActivities.push("Select Required Inspections");
+        }
+        activities.push(...buildInspectionActivities(backOffice.inspections, permitLabel, postInspTarget));
     }
-    return activities;
+    if (useIssueCO) {
+        activities.push(
+            ...buildIssueCOActivities(
+                backOffice.issueCO || null,
+                town,
+                department,
+                footerName,
+                terminalName,
+                backOffice.issuePermit?.printTemplateMeta || null,
+                opts.formFieldNames
+            )
+        );
+    }
+
+    const categoryOrder = [];
+    if (hasSignOff) categoryOrder.push("Sign-off");
+    if (hasChecklist) categoryOrder.push("Checklist");
+    if (hasFee) categoryOrder.push("Pay Fee");
+    if (hasIssue) categoryOrder.push("Issue Permit");
+    if (useAmendment) categoryOrder.push("Amendment");
+    if (hasInsp || hasIssue) categoryOrder.push("Inspections");
+    if (useIssueCO) categoryOrder.push("CO Issue Certificate");
+    if (useAmendment) categoryOrder.push("Review and Approval");
+
+    const categories = categoryOrder.map((name, i) => ({ Name: name, Ordinal: i + 1 }));
+    const rawPrefix = inferTradePrefix(permitLabel, backOffice.issuePermit?.permitPrefix).replace(/-+$/, "");
+
+    return {
+        activities,
+        entryActivities,
+        categories: categories.length > 0 ? categories : null,
+        numberPrefix: rawPrefix || null,
+        terminalActivityName: terminalName,
+    };
+}
+
+function buildBackOfficeWorkflowActivities(backOffice, opts = {}) {
+    return buildBackOfficePlan(backOffice, opts).activities;
 }
 
 /**
@@ -2240,7 +4327,7 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                     ).some((o) => Boolean(o.value && o.value.trim())),
                 { timeout: 15000 }
             )
-            .catch(() => {});
+            .catch(() => { });
 
         const targetOptionValue = await detailPage.evaluate(
             ({ targetPermitId, permitHint, headingHint }) => {
@@ -2253,20 +4340,67 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                     const exact = opts.find((o) => o.value.toLowerCase() === targetPermitId.toLowerCase());
                     if (exact) return exact.value;
                 }
+
+                const abbrMap = {
+                    commercial: ["comm", "com"],
+                    residential: ["resi", "res"],
+                    electrical: ["elect", "elec"],
+                    plumbing: ["plumb", "plm"],
+                    mechanical: ["mech"],
+                    demolition: ["demo"],
+                    trench: ["trench"],
+                    septic: ["septic"],
+                    solar: ["solar"],
+                    sign: ["sign"],
+                    gas: ["gas"],
+                };
+                const tokenize = (s) =>
+                    String(s || "")
+                        .toLowerCase()
+                        .replace(/\b(permit|application|for|to|perform)\b/gi, " ")
+                        .split(/[^a-z0-9]+/)
+                        .filter(Boolean);
                 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-                const hints = [permitHint, headingHint]
-                    .map((h) => String(h || "").replace(/\b(permit|application|for|to|perform)\b/gi, "").trim())
-                    .filter(Boolean);
-                for (const h of hints) {
-                    const hNorm = norm(h);
-                    if (!hNorm) continue;
-                    const match = opts.find((o) => {
-                        const tNorm = norm(o.textContent);
-                        return tNorm === hNorm || tNorm.includes(hNorm) || hNorm.includes(tNorm);
-                    });
-                    if (match) return match.value;
+
+                const rawHints = [permitHint, headingHint].filter(Boolean);
+                let bestOpt = null;
+                let bestScore = 0;
+
+                for (const h of rawHints) {
+                    const hNorm = norm(String(h).replace(/\b(permit|application|for|to|perform)\b/gi, ""));
+                    const hWords = tokenize(h);
+                    if (!hNorm && hWords.length === 0) continue;
+
+                    for (const o of opts) {
+                        const tRaw = o.textContent || "";
+                        const tNorm = norm(tRaw);
+                        const tWords = tokenize(tRaw);
+                        if (!tNorm) continue;
+
+                        let score = 0;
+                        if (hNorm && tNorm === hNorm) {
+                            score = 1000;
+                        } else if (hNorm && tNorm.length >= 3 && (tNorm.includes(hNorm) || hNorm.includes(tNorm))) {
+                            score = 300 + Math.min(tNorm.length, hNorm.length);
+                        } else {
+                            for (const hw of hWords) {
+                                if (hw.length < 3) continue;
+                                const aliases = abbrMap[hw] || [];
+                                for (const tw of tWords) {
+                                    if (tw === hw) score += 200;
+                                    else if (aliases.includes(tw)) score += 180;
+                                    else if (tw.length >= 3 && (hw.startsWith(tw) || tw.startsWith(hw))) score += 120 + Math.min(hw.length, tw.length);
+                                }
+                            }
+                        }
+
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestOpt = o;
+                        }
+                    }
                 }
-                return null;
+                return bestScore > 0 ? bestOpt.value : null;
             },
             { targetPermitId: permitId, permitHint: options.permitName, headingHint: rawForm.heading }
         );
@@ -2277,12 +4411,12 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
         }
 
         const waitForDataTableReload = async () => {
-            await detailPage.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
+            await detailPage.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => { });
             await detailPage
                 .locator(".dataTables_processing")
                 .first()
                 .waitFor({ state: "hidden", timeout: 8000 })
-                .catch(() => {});
+                .catch(() => { });
             await detailPage.waitForTimeout(800);
         };
 
@@ -2299,26 +4433,42 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                     ).some((o) => Boolean(o.value && o.value.trim())),
                 { timeout: 6000 }
             )
-            .catch(() => {});
+            .catch(() => { });
+
+        const statusTexts = await statusSelect
+            .evaluate((sel) => Array.from(sel?.options || []).map((o) => (o.textContent || "").trim()).filter(Boolean))
+            .catch(() => []);
+        const hasAmendmentInStatuses = statusTexts.some((t) => /\bamendment\b/i.test(t));
+        const hasCOInStatuses = statusTexts.some((t) => /\bco\s+issued\b|\bcertificate\s+issued\b/i.test(t));
 
         const eyeRowSelector = "#BuildingHome tbody tr a.app_data.view_app, table.dataTable tbody tr a.app_data.view_app, tbody tr a.view_app";
 
-        // Prefer "Permit Issued" row so Issue Permit & Inspection controls are fully populated; fallback to All statuses.
-        const issuedOpt = await statusSelect
-            .evaluate((sel) => {
-                const opts = Array.from(sel?.options || []);
-                const match = opts.find((o) => /permit issued|issued|approved|complete/i.test(o.textContent || o.value));
-                return match?.value || null;
-            })
-            .catch(() => null);
+        // Filter by user-selected Appl. Status (defaults to "Permit Issued"); if 0 rows found, reset status filter to All ("") and pick other records.
+        const requestedStatus = String(options.appStatus || "").trim();
+        const skipStatusFilter = /^(all|any|select|--select--|__all__)$/i.test(requestedStatus);
+        if (!skipStatusFilter) {
+            const targetStatusName = requestedStatus || "Permit Issued";
+            const matchedStatusOpt = await statusSelect
+                .evaluate((sel, target) => {
+                    const opts = Array.from(sel?.options || []).filter((o) => (o.value || "").trim() !== "");
+                    const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+                    const want = norm(target);
+                    const exact = opts.find((o) => norm(o.textContent) === want || norm(o.value) === want);
+                    if (exact) return exact.value;
+                    const partial = opts.find((o) => norm(o.textContent).includes(want) || norm(o.value).includes(want));
+                    return partial?.value || null;
+                }, targetStatusName)
+                .catch(() => null);
 
-        if (issuedOpt) {
-            await statusSelect.selectOption(issuedOpt);
-            await waitForDataTableReload();
-            const issuedCount = await detailPage.locator(eyeRowSelector).count();
-            if (issuedCount === 0) {
-                await statusSelect.selectOption("");
+            if (matchedStatusOpt) {
+                await statusSelect.selectOption(matchedStatusOpt);
                 await waitForDataTableReload();
+                const statusRowCount = await detailPage.locator(eyeRowSelector).count();
+                if (statusRowCount === 0) {
+                    console.log(`[BackOffice] 0 rows for status "${targetStatusName}", resetting to All`);
+                    await statusSelect.selectOption("");
+                    await waitForDataTableReload();
+                }
             }
         }
 
@@ -2339,12 +4489,12 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
 
         await eyeBtn.click();
         await detailPage.locator("#transportlet .panel-heading.trans").first().waitFor({ state: "visible", timeout: 15000 });
-        await detailPage.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+        await detailPage.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => { });
 
         const dismissAnyOpenModal = async () => {
             const closeBtn = detailPage.locator('.modal.in button[data-dismiss="modal"], .modal.in .close, .modal.in button:has-text("OK"), .modal.in button:has-text("Close")').first();
             if (await closeBtn.isVisible().catch(() => false)) {
-                await closeBtn.click({ force: true }).catch(() => {});
+                await closeBtn.click({ force: true }).catch(() => { });
                 await detailPage.waitForTimeout(250);
             }
         };
@@ -2353,8 +4503,8 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
         let signOffDepts = [];
         const signOffHeader = detailPage.locator("#Sign-Off-title");
         if ((await signOffHeader.count()) > 0) {
-            await signOffHeader.click().catch(() => {});
-            await detailPage.locator('#assignsignoffpanel input[name^="SignOffDept"]').first().waitFor({ state: "attached", timeout: 6000 }).catch(() => {});
+            await signOffHeader.click().catch(() => { });
+            await detailPage.locator('#assignsignoffpanel input[name^="SignOffDept"]').first().waitFor({ state: "attached", timeout: 6000 }).catch(() => { });
             await detailPage.waitForTimeout(400);
             signOffDepts = await detailPage.evaluate(() => {
                 const boxes = Array.from(document.querySelectorAll('#assignsignoffpanel input[name^="SignOffDept"]'));
@@ -2369,37 +4519,71 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
             await dismissAnyOpenModal();
         }
 
-        // 2. Scrape Fee Calculator Items
+        // 1b. Scrape Checklist Items (#Checklist-title)
+        let checklistItems = [];
+        const checklistHeader = detailPage.locator("#Checklist-title");
+        if ((await checklistHeader.count()) > 0) {
+            await checklistHeader.click().catch(() => { });
+            await detailPage.locator('#Checklist input[name^="Required"], #Checklist input[type="checkbox"]').first().waitFor({ state: "attached", timeout: 5000 }).catch(() => { });
+            await detailPage.waitForTimeout(350);
+            checklistItems = await detailPage.evaluate(() => {
+                const boxes = Array.from(document.querySelectorAll('#Checklist input[name^="Required"], #Checklist .md-checkbox input[type="checkbox"]'));
+                const labels = boxes
+                    .map((cb) => {
+                        const lbl = cb.id ? document.querySelector(`label[for="${CSS.escape(cb.id)}"]`) : cb.closest("label, .md-checkbox");
+                        return (lbl?.textContent || "")
+                            .replace(/\s*click here to download\s*/gi, " ")
+                            .replace(/\s+/g, " ")
+                            .trim();
+                    })
+                    .filter((t) => t && !/^add checklist$/i.test(t));
+                return Array.from(new Set(labels));
+            });
+            await dismissAnyOpenModal();
+        }
+
+        // 2. Scrape Fee Calculator Items (first table.feetable only; skip Submit/Reset button rows and duplicates)
         let feeItems = [];
         const payFeeHeader = detailPage.locator("#Pay-Fee-title");
         if ((await payFeeHeader.count()) > 0) {
-            await payFeeHeader.click().catch(() => {});
-            await detailPage.waitForTimeout(500);
+            await payFeeHeader.click().catch(() => { });
+            await detailPage.locator("#PayFeeaccordion").waitFor({ state: "attached", timeout: 8000 }).catch(() => { });
+            await detailPage.waitForTimeout(400);
             const calcCollapse = detailPage.locator("#Calculatorcollapse");
             const isCalcOpen = await calcCollapse.evaluate((el) => el.classList.contains("in")).catch(() => false);
             if (!isCalcOpen) {
-                await detailPage.locator('#PayFeeaccordion a[href="#Calculatorcollapse"], #Pay-Fee a:has-text("Fee Calculator")').first().click().catch(() => {});
+                const calcTrigger = detailPage
+                    .locator('#PayFeeaccordion [href="#Calculatorcollapse"], #PayFeeaccordion [data-target="#Calculatorcollapse"], #Pay-Fee .panel-heading:has-text("Fee Calculator")')
+                    .first();
+                await calcTrigger.click().catch(() => { });
+                await detailPage.locator("#Calculatorcollapse.in").waitFor({ state: "visible", timeout: 5000 }).catch(() => { });
             }
-            await detailPage.locator("#calcfeepanel table.feetable tbody tr").first().waitFor({ state: "attached", timeout: 7000 }).catch(() => {});
+            await detailPage.locator("#calcfeepanel table.feetable tbody tr").first().waitFor({ state: "attached", timeout: 7000 }).catch(() => { });
             await detailPage.waitForTimeout(400);
             feeItems = await detailPage.evaluate(() => {
                 const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
-                const trs = Array.from(document.querySelectorAll("#calcfeepanel table.feetable tbody tr"));
+                const firstTable = document.querySelector("#calcfeepanel table.feetable");
+                const trs = firstTable ? Array.from(firstTable.querySelectorAll("tbody tr")) : [];
                 const items = [];
+                const seenTitles = new Set();
                 let groupHeader = "";
                 for (const tr of trs) {
+                    if (tr.querySelector("button, input[type='submit'], input[type='reset']")) continue;
                     const tds = Array.from(tr.children).filter((c) => c.matches("td, th"));
                     if (tds.length === 0) continue;
                     const input = tr.querySelector("input.checkclasscalc, input.textclasscalc, input[type='checkbox'], input[type='number'], input[type='text']:not([readonly])");
                     if (!input) {
                         const txt = clean(tr.textContent);
-                        if (txt && !/^total amount$/i.test(txt) && tds.some((td) => td.hasAttribute("colspan"))) {
+                        if (txt && !/^(total amount|submit|reset)/i.test(txt) && tds.some((td) => td.hasAttribute("colspan"))) {
                             groupHeader = txt;
                         }
                         continue;
                     }
                     const title = clean(tds[0]?.textContent);
                     if (!title || /^total amount$/i.test(title)) continue;
+                    const dedupTitle = `${groupHeader}::${title}`.toLowerCase();
+                    if (seenTitles.has(dedupTitle)) continue;
+                    seenTitles.add(dedupTitle);
                     const desc = clean(tds[2]?.textContent);
                     const isCheck = input.classList.contains("checkclasscalc") || input.type === "checkbox";
                     items.push({
@@ -2419,8 +4603,8 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
         let formInspectors = [];
         const inspHeader = detailPage.locator("#Inspection-title");
         if ((await inspHeader.count()) > 0) {
-            await inspHeader.click().catch(() => {});
-            await detailPage.locator("#frmInspection select#InspectionType").first().waitFor({ state: "attached", timeout: 7000 }).catch(() => {});
+            await inspHeader.click().catch(() => { });
+            await detailPage.locator("#frmInspection select#InspectionType").first().waitFor({ state: "attached", timeout: 7000 }).catch(() => { });
             await detailPage.waitForTimeout(400);
             const inspExtracted = await detailPage.evaluate(() => {
                 const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
@@ -2438,23 +4622,154 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
             await dismissAnyOpenModal();
         }
 
-        // 4. Scrape Issue Permit / Print Permit HTML & Inspectors
+        // 4. Scrape Certificate Of Occupancy BEFORE Issue-Permit (so #lidivIssuePermit cannot block CO tab)
+        let issueCO = null;
+        const coLink = detailPage.locator("#Certificate-Of-Occupancy-title a.COCerttype").first();
+        const coTrigger = (await coLink.count()) > 0 ? coLink : detailPage.locator("#Certificate-Of-Occupancy-title").first();
+        if ((await coTrigger.count()) > 0) {
+            await coTrigger.click({ force: true }).catch(() => { });
+            await detailPage.locator("#lidivCertificateOfOccupancy #PrintForm").first().waitFor({ state: "attached", timeout: 8000 }).catch(() => { });
+            await detailPage
+                .waitForFunction(
+                    () => {
+                        const root = document.querySelector("#lidivCertificateOfOccupancy #PrintForm");
+                        if (!root) return false;
+                        const sels = Array.from(root.querySelectorAll("select"));
+                        return sels.length === 0 || sels.some((s) => s.options.length > 1);
+                    },
+                    { timeout: 4000 }
+                )
+                .catch(() => { });
+            await detailPage.waitForTimeout(300);
+            issueCO = await detailPage.evaluate(() => {
+                const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+                const isPlaceholder = (t) => !t || /^(?:-*select|select\s+(?:option|inspector))/i.test(t);
+                const root = document.querySelector("#lidivCertificateOfOccupancy #PrintForm");
+                if (!root) return null;
+
+                const sealEl = root.querySelector("img");
+                const rawSrc = sealEl?.getAttribute("src") || "";
+                const sealUrl = rawSrc && sealEl?.src && /^https?:/i.test(sealEl.src) ? sealEl.src : "";
+                const departmentLines = Array.from(root.querySelectorAll(".portlet-title h2, .portlet-title h3, .portlet-title h4, .portlet-title h5"))
+                    .map((h) => clean(h.textContent))
+                    .filter(Boolean);
+                const certHeadingEl = root.querySelector("form u, form h2, form h3, .portlet-body h2, .portlet-body h3");
+                const bodyText = clean(root.querySelector("#CertficateOfOccupancytrans, form")?.innerText);
+                const titleMatch = bodyText.match(/Certificate of [A-Za-z &()]+/);
+
+                const controls = [];
+                const seenNames = new Set();
+                for (const el of Array.from(root.querySelectorAll("input:not([type='hidden']), select, textarea"))) {
+                    if (el.closest(".display-none, [style*='display: none'], [style*='display:none']")) continue;
+                    const name = el.name || el.id || "";
+                    if (!name || seenNames.has(name)) continue;
+                    seenNames.add(name);
+
+                    const elType = el.tagName === "INPUT" ? (el.type || "text").toLowerCase() : el.tagName.toLowerCase();
+                    const row = el.closest(".form-group, tr, .row");
+                    const explicitLbl = el.id ? root.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
+                    const colLbl =
+                        el.closest("[class*='col-']")?.previousElementSibling?.querySelector("label, .control-label") ||
+                        el.closest("[class*='col-']")?.previousElementSibling ||
+                        row?.querySelector("label");
+                    const label = clean((explicitLbl || colLbl)?.textContent || name).replace(/\*|:\s*$/g, "").trim();
+
+                    let options;
+                    if (el.tagName === "SELECT") {
+                        options = Array.from(el.options).map((o) => clean(o.textContent)).filter((t) => !isPlaceholder(t));
+                    } else if (elType === "radio" || elType === "checkbox") {
+                        const groupEls = Array.from(root.querySelectorAll(`input[name="${CSS.escape(name)}"]`));
+                        options = groupEls.map((g) => {
+                            const gl = g.id ? root.querySelector(`label[for="${CSS.escape(g.id)}"]`) : null;
+                            return clean(gl?.textContent || g.value || "Yes") || "Yes";
+                        });
+                    }
+
+                    controls.push({
+                        name,
+                        id: el.id || name,
+                        tag: el.tagName.toLowerCase(),
+                        type: elType,
+                        label: label || name,
+                        required: Boolean(el.required || el.classList.contains("required") || row?.querySelector("span.required")),
+                        readOnly: Boolean(el.readOnly),
+                        isDatePicker: el.classList.contains("date-picker") || undefined,
+                        options,
+                    });
+                }
+
+                return {
+                    sealUrl,
+                    departmentLines,
+                    certTitle: clean(certHeadingEl?.textContent) || (titleMatch ? titleMatch[0].trim() : "Certificate of Occupancy"),
+                    certifyingText: bodyText.match(/THIS IS TO CERTIFY[^:]+:/i)?.[0] || "",
+                    complianceText: bodyText.match(/Said work has been found[^.\n]+/i)?.[0] || "",
+                    controls,
+                };
+            });
+            await dismissAnyOpenModal();
+        }
+
+        // 5. Scrape Issue Permit / Print Permit HTML & Inspectors
         let issuePermit = null;
         let issueInspectors = [];
         const issueHeader = detailPage.locator("#Issue-Permit-title");
         if ((await issueHeader.count()) > 0) {
-            await issueHeader.click().catch(() => {});
-            await detailPage.locator("#lidivIssuePermit #PrintForm, #issuepermit #PrintForm, #IssuePermit, #LockIssuePermit.in").first().waitFor({ state: "attached", timeout: 6000 }).catch(() => {});
+            await issueHeader.click().catch(() => { });
+            await detailPage.locator("#lidivIssuePermit #PrintForm, #issuepermit #PrintForm, #IssuePermit, #LockIssuePermit.in").first().waitFor({ state: "attached", timeout: 6000 }).catch(() => { });
             await detailPage.waitForTimeout(500);
             const issueExtracted = await detailPage.evaluate(() => {
                 const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
                 const isPlaceholder = (t) => !t || /^(?:-*select|select\s+(?:inspection|inspector|result|option))/i.test(t);
                 const printRoot = document.querySelector("#lidivIssuePermit #PrintForm, #issuepermit #PrintForm");
                 let printHtml = "";
+                let printTemplateMeta = null;
                 if (printRoot) {
                     const clone = printRoot.cloneNode(true);
                     clone.querySelectorAll("script, button, .print-button-container, #watermark").forEach((n) => n.remove());
                     printHtml = clone.innerHTML.trim();
+
+                    const sealEl = printRoot.querySelector("#town_seal, #LogoImg img");
+                    const rawSealAttr = sealEl?.getAttribute("src") || "";
+                    const sealUrl = rawSealAttr && sealEl?.src && /^https?:/i.test(sealEl.src) ? sealEl.src : "";
+
+                    const departmentLines = Array.from(printRoot.querySelectorAll("#AddressDiv > div"))
+                        .map((d) => clean(d.textContent))
+                        .filter(Boolean);
+
+                    const occEl = printRoot.querySelector("#PermitTypeOfOccup");
+                    const hasTypeOfOccupancy = Boolean(occEl && !occEl.closest(".display-none"));
+
+                    const plumbingEl = printRoot.querySelector("#PlumbingSection");
+                    const hasPlumbingSection = Boolean(
+                        plumbingEl &&
+                        !plumbingEl.classList.contains("display-none") &&
+                        plumbingEl.style.display !== "none"
+                    );
+
+                    const allLabels = Array.from(printRoot.querySelectorAll("label"));
+                    const declLabel = allLabels.find((l) => /recipient of this permit|agrees to comply/i.test(l.textContent || ""));
+                    const noticeLabel = allLabels.find((l) => /all permits approved|24 hours/i.test(l.textContent || ""));
+                    const sigLabel = allLabels.find((l) => /code enforcement.*signature|inspector.*signature/i.test(l.textContent || ""));
+
+                    const paymentHeaders = Array.from(
+                        printRoot.querySelectorAll("#FeeDetailsTable tr:first-child td, #FeeDetailsTable tr:first-child th")
+                    )
+                        .map((c) => clean(c.textContent))
+                        .filter(Boolean);
+
+                    printTemplateMeta = {
+                        hasPrintForm: true,
+                        sealUrl,
+                        departmentLines,
+                        inspectionHeading: clean(printRoot.querySelector("#inspectionRequiredName")?.textContent),
+                        hasTypeOfOccupancy,
+                        hasPlumbingSection,
+                        declarationText: clean(declLabel?.textContent),
+                        noticeText: clean(noticeLabel?.textContent),
+                        signatureLabel: clean(sigLabel?.textContent),
+                        paymentHeaders,
+                    };
                 }
                 const inspOpts = Array.from(
                     document.querySelectorAll('#IssuePermit select[name*="Inspector"] option, #lidivIssuePermit select[name*="Inspector"] option, #InspectorNames option')
@@ -2470,6 +4785,7 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                 const prefixMatch = permitNoTxt.match(/\b([A-Z]{1,4})-\d{2,4}-\d+\b/);
                 return {
                     printHtml,
+                    printTemplateMeta,
                     inspectors: Array.from(new Set(inspOpts)),
                     requiredInspections: Array.from(new Set(reqInspOpts)),
                     permitPrefix: prefixMatch ? `${prefixMatch[1]}-` : "",
@@ -2479,6 +4795,7 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
             issueInspectors = issueExtracted.inspectors;
             issuePermit = {
                 printHtml: issueExtracted.printHtml,
+                printTemplateMeta: issueExtracted.printTemplateMeta,
                 inspectors: issueExtracted.inspectors,
                 requiredInspections: issueExtracted.requiredInspections,
                 permitPrefix: issueExtracted.permitPrefix || (rowPermitNum ? `${rowPermitNum}-` : ""),
@@ -2493,23 +4810,31 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
             issuePermit.inspectors = mergedInspectors;
         }
 
+        const hasAmendmentPanel = (await detailPage.locator('#transportlet [id*="Amend" i], #transportlet [data-transaction-name*="Amend" i]').count()) > 0;
+        const hasAmendment = Boolean(hasAmendmentInStatuses || hasAmendmentPanel);
+        const hasCOStatus = Boolean(hasCOInStatuses || issueCO);
+
         console.log(
-            `[BackOffice] Scraped permit=${targetOptionValue}: depts=${signOffDepts.length}, fees=${feeItems.length}, issue=${Boolean(issuePermit)}, inspections=${inspections.length}`
+            `[BackOffice] Scraped permit=${targetOptionValue}: depts=${signOffDepts.length}, checklist=${checklistItems.length}, fees=${feeItems.length}, issue=${Boolean(issuePermit)}, inspections=${inspections.length}, co=${issueCO?.controls?.length || 0}, amend=${hasAmendment}`
         );
 
         return {
             sourceApplicationUrl: buildingHomeUrl,
             matchedPermitValue: targetOptionValue,
             signOffDepts,
+            checklistItems,
             feeItems,
             issuePermit,
+            issueCO,
+            hasAmendment,
+            hasCOStatus,
             inspections,
         };
     } finally {
         if (createdNewTab) {
-            await detailPage.close().catch(() => {});
+            await detailPage.close().catch(() => { });
         } else {
-            await detailPage.goto(rawForm.url, { waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => {});
+            await detailPage.goto(rawForm.url, { waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => { });
         }
     }
 }
@@ -2567,15 +4892,15 @@ async function generateWorkflowJsonWithAI(page, model, options = {}) {
             fields: sec.fields.map((f) =>
                 f.htmlType === "table"
                     ? {
-                          section: f.section,
-                          label: f.label,
-                          htmlTag: "table",
-                          htmlType: "table",
-                          name: f.name,
-                          required: f.required,
-                          rowCount: f.TableLayout?.Rows?.length || 0,
-                          note: "Preserve as Type 'table'; TableLayout is merged automatically.",
-                      }
+                        section: f.section,
+                        label: f.label,
+                        htmlTag: "table",
+                        htmlType: "table",
+                        name: f.name,
+                        required: f.required,
+                        rowCount: f.TableLayout?.Rows?.length || 0,
+                        note: "Preserve as Type 'table'; TableLayout is merged automatically.",
+                    }
                     : f
             ),
         }));
@@ -2708,6 +5033,7 @@ async function generateWorkflowJsonWithAI(page, model, options = {}) {
 /** Deterministic fallback extractor (without LLM calls). */
 async function extractWorkflowJsonFromPage(page, options = {}) {
     const template = loadSampleTemplate();
+    options.onProgress?.({ phase: "dom", label: "Extracting HTML form sections (Fast - No AI)..." });
     const rawForm = await extractRawFormSections(page);
     const baseActivities = rawForm.sections.map((sec) => ({
         ActivityName: sec.sectionName,
@@ -2717,6 +5043,10 @@ async function extractWorkflowJsonFromPage(page, options = {}) {
 
     let backOffice = options.backOffice || null;
     if (!backOffice && options.includeBackOffice !== false && /^https?:/i.test(rawForm.url)) {
+        options.onProgress?.({
+            phase: "backoffice",
+            label: "Inspecting BuildingHome (Sign-off, Fee, Issue Permit, Inspections)...",
+        });
         backOffice = await scrapeBackOfficeFromBuildingHome(page, rawForm, options).catch((err) => {
             console.warn("Back-office scrape skipped:", err.message);
             return null;

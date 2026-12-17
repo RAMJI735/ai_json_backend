@@ -294,7 +294,7 @@ async function clickPageTarget(page, selectorOrText) {
     return { locator, activePage, hoveredToggle: false };
 }
 
-async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
+async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null, extraOptions = {}) {
     const { AIMessage, HumanMessage, SystemMessage, ToolMessage } = await import("@langchain/core/messages");
     const { tool } = await import("@langchain/core/tools");
     const { z } = await import("zod");
@@ -415,18 +415,53 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
                         .filter((m) => m.menu);
                 }
 
-                // 2. Visible action buttons/links outside sidebar
+                // 2. Visible action buttons and clickable links outside sidebar (prioritizing real result/video links)
                 const actionButtons = Array.from(
                     document.querySelectorAll("button, a.btn, input[type='button'], input[type='submit']")
                 )
                     .filter((el) => !el.closest("#menu-highlighter") && isDisplayVisible(el))
-                    .slice(0, 30)
-                    .map((el) => ({
-                        tag: el.tagName.toLowerCase(),
-                        text: (el.innerText || el.value || "").replace(/\s+/g, " ").trim().slice(0, 50),
-                        selector: uniqueSelectorFor(el),
-                    }))
+                    .slice(0, 20)
+                    .map((el, idx) => {
+                        let sel = uniqueSelectorFor(el);
+                        if (sel === el.tagName.toLowerCase() || document.querySelectorAll(sel).length > 1) {
+                            const id = `btn-${idx}`;
+                            el.setAttribute("data-ac-id", id);
+                            sel = `[data-ac-id="${id}"]`;
+                        }
+                        return {
+                            tag: el.tagName.toLowerCase(),
+                            text: (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 60),
+                            selector: sel,
+                        };
+                    })
                     .filter((b) => b.text);
+
+                const links = [];
+                const seenHref = new Set();
+                const allAnchors = Array.from(document.querySelectorAll("a[href]"));
+                const prioritized = [
+                    ...allAnchors.filter((a) => a.matches('a#video-title, a[href*="/watch"], a:has(h3), h3 a')),
+                    ...allAnchors.filter((a) => !a.matches('a#video-title, a[href*="/watch"], a:has(h3), h3 a')),
+                ];
+                for (const a of prioritized) {
+                    if (a.closest("#menu-highlighter") || !isDisplayVisible(a)) continue;
+                    const rect = a.getBoundingClientRect();
+                    if (rect.width === 0 || rect.height === 0) continue;
+                    const text = (a.innerText || a.getAttribute("title") || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
+                    const href = a.getAttribute("href") || "";
+                    if (!text || !href || href === "#" || href.startsWith("javascript:")) continue;
+                    if (/^\/search\?|accounts\.google|policies\.google|support\.google/i.test(href)) continue;
+                    if (seenHref.has(`${text}::${href}`)) continue;
+                    seenHref.add(`${text}::${href}`);
+                    const acId = `link-${links.length}`;
+                    a.setAttribute("data-ac-id", acId);
+                    links.push({
+                        text,
+                        href: href.slice(0, 120),
+                        selector: `[data-ac-id="${acId}"]`,
+                    });
+                    if (links.length >= 25) break;
+                }
 
                 // 3. All visible form controls across entire page (inside AND outside <form>)
                 const fields = Array.from(document.querySelectorAll("input, select, textarea"))
@@ -434,13 +469,14 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
                         if (el.type === "hidden" || el.type === "button" || el.type === "submit") return false;
                         return isDisplayVisible(el);
                     })
+                    .slice(0, 40)
                     .map((el) => {
                         const tag = el.tagName.toLowerCase();
                         const type = tag === "input" ? (el.type || "text").toLowerCase() : tag;
                         const entry = {
                             selector: uniqueSelectorFor(el),
                             type,
-                            label: getLabelText(el).slice(0, 50),
+                            label: (getLabelText(el) || el.getAttribute("aria-label") || "").slice(0, 50),
                             section: getSectionTitle(el),
                         };
                         if (!el.closest("form")) entry.outsideForm = true;
@@ -477,6 +513,7 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
                     title: document.title,
                     sidebarMenu: compactSidebar,
                     actionButtons,
+                    links,
                     fieldCount: fields.length,
                     fields,
                 });
@@ -632,6 +669,7 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
                 permitName,
                 department,
                 desiredPrompt,
+                appStatus: extraOptions.appStatus,
                 onProgress: ({ phase, completedChunks, totalChunks, label }) => {
                     const pct = phase === "backoffice"
                         ? 95
@@ -667,16 +705,64 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
         }
     );
 
-    const tools = [getPageElementsTool, hoverTool, clickTool, selectDropdownTool, fillMultipleTool, exportWorkflowTool];
+    const navigateTool = tool(
+        async ({ url }) => {
+            try {
+                const target = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+                await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30000 });
+                await waitAfterInteraction(page, 3000, 600);
+                return `Navigated to ${page.url()} | Title: ${await page.title()}`;
+            } catch (e) {
+                return `Navigation failed (${url}): ${e.message.split("\n")[0]}`;
+            }
+        },
+        {
+            name: "navigate_to_url",
+            description: "Kisi bhi URL (e.g. https://www.youtube.com, https://www.google.com) par navigate karne ke liye.",
+            schema: z.object({
+                url: z.string().describe("Full website URL"),
+            }),
+        }
+    );
+
+    const pressKeyTool = tool(
+        async ({ selector, key = "Enter" }) => {
+            try {
+                if (selector) {
+                    await page.locator(selector).first().press(key, { timeout: 3000 });
+                } else {
+                    await page.keyboard.press(key);
+                }
+                await waitAfterInteraction(page, 3000, 700);
+                return `Pressed '${key}' | URL: ${page.url()}`;
+            } catch (e) {
+                return `Press key failed (${key}): ${e.message.split("\n")[0]}`;
+            }
+        },
+        {
+            name: "press_key",
+            description: "Search box ya page par Enter / Tab / Escape press karne ke liye.",
+            schema: z.object({
+                selector: z.string().optional().describe("Optional CSS selector to focus/press key on"),
+                key: z.string().optional().describe("Key name e.g. Enter"),
+            }),
+        }
+    );
+
+    const taskMode = extraOptions.taskMode === "other" ? "other" : "json";
+    const tools = [getPageElementsTool, navigateTool, pressKeyTool, hoverTool, clickTool, selectDropdownTool, fillMultipleTool, exportWorkflowTool];
     const toolMap = Object.fromEntries(tools.map((t) => [t.name, t]));
     const supportsBindTools = typeof model.bindTools === "function";
     const llmWithTools = supportsBindTools ? model.bindTools(tools) : model;
 
-    const toolArgsHint = supportsBindTools
+    const showToolArgsHint = !supportsBindTools || String(modelOptions.provider || "lmstudio").toLowerCase() === "lmstudio";
+    const toolArgsHint = !showToolArgsHint
         ? ""
         : [
             "Tool argument schemas (respond ONLY with JSON {\"name\":\"...\",\"arguments\":{...}} when calling a tool):",
             "- get_page_elements: {}",
+            "- navigate_to_url: {\"url\": \"string\"}",
+            "- press_key: {\"selector\": \"string\", \"key\": \"Enter\"}",
             "- hover_element: {\"selectorOrText\": \"string\"}",
             "- click_element: {\"selectorOrText\": \"string\"}",
             "- select_dropdown: {\"selector\": \"string\", \"value\": \"string\", \"label\": \"string\"}",
@@ -684,17 +770,25 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
             "- export_workflow_json: {\"permitName\": \"string\", \"department\": \"string\", \"desiredPrompt\": \"string\"}",
         ].join("\n");
 
+    const modeRule =
+        taskMode === "json"
+            ? "TASK MODE = CREATE JSON: Navigate to the target PermitEyes permit form using get_page_elements and click_element, then call export_workflow_json. NEVER answer conversationally without calling tools."
+            : "TASK MODE = OTHER: You control a real visible Chrome browser window. NEVER say 'as an AI language model I cannot play songs or browse'. If asked to play music/videos from YouTube (even if currently on Google), call navigate_to_url with {\"url\": \"https://www.youtube.com\"}, then call get_page_elements to find the search box, fill it with fill_multiple_inputs, press Enter via press_key, inspect links via get_page_elements, and click_element using the exact [data-ac-id=\"link-...\"] selector to play it.";
+
     const systemPrompt = [
-        "You are a Playwright web-automation agent for the Pembroke/Sandwich PermitEyes portal (Metronic/Bootstrap UI).",
-        "Available tools (use ONLY these exact names): get_page_elements, hover_element, click_element, select_dropdown, fill_multiple_inputs, export_workflow_json.",
+        taskMode === "json"
+            ? "You are a Playwright web-automation agent for the Pembroke/Sandwich PermitEyes portal (Metronic/Bootstrap UI)."
+            : "You are a Playwright Chrome browser-automation agent controlling a live visible Chrome browser window.",
+        "Available tools (use ONLY these exact names): get_page_elements, navigate_to_url, press_key, hover_element, click_element, select_dropdown, fill_multiple_inputs, export_workflow_json.",
+        modeRule,
         toolArgsHint,
         "1. Always start by calling get_page_elements first and wait for its output before clicking or filling anything.",
         "2. Call ONLY ONE tool per response. Never invent tool names (never call hover_sortText or similar) or abbreviate selectors.",
-        "3. To open a sidebar submenu item (e.g. 'Other Sign', 'Sign', 'Wall Sign'), check sidebarMenu subItems from get_page_elements and call click_element directly with that exact submenu text (e.g. 'Other Sign') or its exact selector — do NOT click 'Applications' directly because it is a hover parent.",
-        "4. On application forms, select cascading site dropdowns (#StrName then #MapBlockLotSelect then #StrNumber) using select_dropdown first, then call get_page_elements again to see auto-filled fields.",
-        "5. Use fill_multiple_inputs in batches for text, number, textarea, checkbox ('true'/'false'), and radio fields. Skip readonly fields. Use '999-999-9999' for phone and 'MM/DD/YYYY' for dates.",
-        "6. If the user asks to generate/create/export JSON in sample.json structure, navigate to the target form first and then call export_workflow_json.",
-        "7. Do NOT click submit buttons (#submit_form or #submit_form1) unless explicitly instructed by the user.",
+        "3. To open a PermitEyes sidebar submenu item (e.g. 'Other Sign', 'Sign'), check sidebarMenu subItems from get_page_elements and call click_element directly with that exact submenu text or selector.",
+        "4. On PermitEyes application forms, select cascading site dropdowns (#StrName then #MapBlockLotSelect then #StrNumber) using select_dropdown first, then call get_page_elements again.",
+        "5. Use fill_multiple_inputs in batches for inputs/search boxes, and press_key (key: 'Enter') to submit searches on sites like YouTube/Google.",
+        "6. To click links or video titles shown in get_page_elements -> links, call click_element with that link's exact selector or text.",
+        "7. Do NOT click PermitEyes submit buttons (#submit_form or #submit_form1) unless explicitly instructed by the user.",
         "8. When calling a tool, emit native tool_calls OR a single JSON object with keys name and arguments.",
     ].filter(Boolean).join("\n");
 
@@ -785,6 +879,8 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
             let lastElementsUrl = "";
             let exportedUrl = "";
             let toolUseRetries = 0;
+            let jsonModeNudges = 0;
+            let consecutiveRepeatSkips = 0;
 
             const invokeLlmWithRecovery = async () => {
                 for (let retry = 0; retry < 3; retry++) {
@@ -869,13 +965,21 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
                     );
 
                     if (sig === lastCallSignature && lastCallFailed) {
+                        consecutiveRepeatSkips++;
+                        console.warn(`[Agent Step ${step}] Blocked repeating failed call (${consecutiveRepeatSkips}/4):`, sig);
+                        if (consecutiveRepeatSkips >= 4) {
+                            const stopMsg = new AIMessage(`Stopped after repeated failed calls to ${call.name} (${call.args?.selectorOrText || ""}).`);
+                            history.push(stopMsg);
+                            return { messages: history, exportedWorkflow: exportState };
+                        }
                         history.push(
                             new HumanMessage(
-                                `Stop repeating the failed call ${sig}. Call get_page_elements or use a different exact selector/text (for sidebar links, pass exact text like "Sign").`
+                                `Stop repeating the failed call ${sig}. Call get_page_elements to get short [data-ac-id="link-..."] selectors, OR call navigate_to_url (for YouTube pass {"url":"https://www.youtube.com"}).`
                             )
                         );
                         continue;
                     }
+                    consecutiveRepeatSkips = 0;
 
                     if (call.name === "click_element" && /submit_form/i.test(String(call.args?.selectorOrText || "")) && !userWantsSubmit) {
                         history.push(new HumanMessage("Do NOT click submit buttons. Proceed with the remaining task or return final summary."));
@@ -930,6 +1034,24 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null) {
                     continue;
                 }
 
+                if (!exportState.workflowJson && step <= 2 && jsonModeNudges < 2) {
+                    const msgText = typeof response.content === "string" ? response.content : JSON.stringify(response.content || "");
+                    const looksLikeRefusal = /cannot|don't have the capability|can't play|as an ai/i.test(msgText);
+                    if (taskMode === "json" || looksLikeRefusal) {
+                        jsonModeNudges++;
+                        console.warn(`[Agent Step ${step}] ${taskMode} mode received plain text without tool call; nudging (${jsonModeNudges}/2).`);
+                        history.push(response);
+                        history.push(
+                            new HumanMessage(
+                                taskMode === "json"
+                                    ? 'You are in Create JSON mode on a live PermitEyes browser session. Do NOT reply conversationally. Output ONLY a JSON tool call like {"name":"get_page_elements","arguments":{}} first, then navigate to the permit form and call export_workflow_json.'
+                                    : 'You control a REAL visible Chrome browser window via tools (navigate_to_url, get_page_elements, fill_multiple_inputs, press_key, click_element). Do NOT apologize or say you cannot play songs/browse. Call {"name":"get_page_elements","arguments":{}} now to interact with the browser page.'
+                            )
+                        );
+                        continue;
+                    }
+                }
+
                 history.push(response);
                 console.log(`[Agent Step ${step}] Done:`, response.content);
                 return { messages: history, exportedWorkflow: exportState };
@@ -972,9 +1094,10 @@ async function runExportJob(body, jobId) {
         provider,
         model: modelName,
         prompt,
-        useAi = true,
+        appStatus,
         includeBackOffice = true,
     } = body;
+    const useAi = body.useAi === undefined ? true : (body.useAi === true || String(body.useAi).toLowerCase() === "true");
 
     setProgress(jobId, 5, "Opening browser...");
     const context = await getBrowserContext();
@@ -1003,6 +1126,7 @@ async function runExportJob(body, jobId) {
             department,
             workflowDescription,
             desiredPrompt: prompt,
+            appStatus,
             includeBackOffice,
             onProgress: ({ phase, completedChunks, totalChunks, label }) => {
                 const pct = phase === "backoffice"
@@ -1012,12 +1136,17 @@ async function runExportJob(body, jobId) {
             },
         });
     } else {
-        setProgress(jobId, 70, "Extracting workflow JSON...");
+        setProgress(jobId, 55, "Extracting workflow JSON (Fast - No AI)...");
         result = await extractWorkflowJsonFromPage(page, {
             permitName,
             department,
             workflowDescription,
+            appStatus,
             includeBackOffice,
+            onProgress: ({ phase, label }) => {
+                const pct = phase === "backoffice" ? 80 : 55;
+                setProgress(jobId, pct, label);
+            },
         });
     }
 
@@ -1040,10 +1169,45 @@ async function runExportJob(body, jobId) {
 }
 
 async function runTestJob(body, jobId) {
-    const targetUrl = body.url || "https://permiteyes.online/pembroke/building/buildinghome.php";
-    const userPrompt =
-        body.prompt ||
-        "go to applications from sidebar then select sign then fill dummy data";
+    const taskMode = body.taskMode === "other" ? "other" : body.taskMode === "json" ? "json" : (body.permitName ? "json" : "other");
+    const rawUrl = String(body.url || "").trim();
+    const rawPrompt = String(body.prompt || "").trim();
+
+    const isBrowserIntent = /\b(sidebar|application|permit|click|hover|fill|dummy|form|page|url|login|dropdown|select|button|browse|website|export|play|music|song|youtube|video|watch|listen|search|open|google)\b/i.test(rawPrompt);
+    if (taskMode === "other" && !rawUrl && rawPrompt && !isBrowserIntent) {
+        setProgress(jobId, 30, "Connecting to AI model...");
+        const { HumanMessage, SystemMessage } = await import("@langchain/core/messages");
+        const chatModel = await createChatModel({ provider: body.provider, model: body.model });
+        setProgress(jobId, 65, "Generating AI response...");
+        const aiMsg = await chatModel.invoke([
+            new SystemMessage("You are a helpful AI assistant. Answer the user's request clearly and concisely."),
+            new HumanMessage(rawPrompt),
+        ]);
+        const finalText = typeof aiMsg?.content === "string" ? aiMsg.content : JSON.stringify(aiMsg?.content || "");
+        const payload = {
+            success: true,
+            message: "AI response generated",
+            taskMode,
+            aiSummary: finalText,
+            exportedFilePath: null,
+            workflowJson: null,
+        };
+        setProgress(jobId, 100, "Completed", "done", { result: payload });
+        return payload;
+    }
+
+    const isMediaPrompt = /\b(play|music|song|youtube|video|watch|listen)\b/i.test(rawPrompt) && !/\b(permit|permiteyes|sign|building)\b/i.test(rawPrompt);
+    const targetUrl = rawUrl || (taskMode === "other" && isMediaPrompt ? "https://www.youtube.com" : "https://permiteyes.online/pembroke/building/buildinghome.php");
+    let userPrompt = rawPrompt || "go to applications from sidebar then select sign then fill dummy data";
+    if (taskMode === "json") {
+        if (body.permitName && !/\bexport\b|\bjson\b/i.test(rawPrompt)) {
+            userPrompt = `Open "${body.permitName}" application form using get_page_elements and click_element, then call export_workflow_json with permitName="${body.permitName}".${rawPrompt ? ` Extra instructions: ${rawPrompt}` : ""}`;
+        } else if (!rawPrompt) {
+            userPrompt = 'go to applications from sidebar, open Sign application form, and call export_workflow_json with permitName="Sign"';
+        }
+    } else if (isMediaPrompt && !/\bsearch\b|\bclick\b/i.test(rawPrompt)) {
+        userPrompt = `You are on YouTube in a visible Chrome window. Call get_page_elements to find the search box, fill it with the requested song/music from "${rawPrompt}", press Enter with press_key, inspect links with get_page_elements, and click_element on a video link so it plays.`;
+    }
 
     setProgress(jobId, 10, "Opening browser...");
     const context = await getBrowserContext();
@@ -1055,8 +1219,10 @@ async function runTestJob(body, jobId) {
         timeout: 60000,
     });
 
-    setProgress(jobId, 30, "Checking login...");
-    await performLogin(page);
+    if (/permiteyes/i.test(targetUrl)) {
+        setProgress(jobId, 30, "Checking login...");
+        await performLogin(page);
+    }
 
     const agent = await buildAgentForPage(
         page,
@@ -1064,7 +1230,8 @@ async function runTestJob(body, jobId) {
             provider: body.provider,
             model: body.model,
         },
-        jobId
+        jobId,
+        { appStatus: body.appStatus, taskMode }
     );
     const aiResult = await agent.invoke(
         {
