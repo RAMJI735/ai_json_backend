@@ -1,23 +1,15 @@
 {
-  "version": 2,
-  "builds": [
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
     {
-      "src": "app.js",
-      "use": "@vercel/node",
-      "config": {
-        "maxDuration": 60,
-        "includeFiles": [
-          "sample.json",
-          "workflowExporter.js",
-          "node_modules/@sparticuz/chromium/**"
-        ]
-      }
+      "source": "/(.*)",
+      "destination": "/api"
     }
   ],
-  "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "app.js"
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 60,
+      "includeFiles": "{sample.json,workflowExporter.js,app.js,node_modules/@sparticuz/chromium/**}"
     }
-  ]
+  }
 }

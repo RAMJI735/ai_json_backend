@@ -55,6 +55,13 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Your API routes below
+app.get(["/", "/health"], (req, res) => {
+    res.json({
+        ok: true,
+        runtime: isServerless ? "serverless" : "local",
+        browserMode: "sparticuz-v2",
+    });
+});
 
 let browserContext = null;
 let launchingPromise = null;
