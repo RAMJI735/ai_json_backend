@@ -919,7 +919,7 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null, e
 
     // Some local LM Studio models emit tool calls as plain JSON/XML text instead of OpenAI `tool_calls`.
     const extractTextToolCalls = (rawContent) => {
-        const text = typeof rawContent === "string" ? rawContent : JSON.stringify(rawContent || "");
+        const text = extractContentText(rawContent);
         const cleaned = text
             .replace(/<tools>[\s\S]*?<\/tools>/gi, "")
             .replace(/```(?:json|xml)?/gi, "")
@@ -1160,7 +1160,7 @@ async function buildAgentForPage(initialPage, modelOptions = {}, jobId = null, e
                 }
 
                 if (!exportState.workflowJson && step <= 2 && jsonModeNudges < 2) {
-                    const msgText = typeof response.content === "string" ? response.content : JSON.stringify(response.content || "");
+                    const msgText = extractContentText(response.content);
                     const looksLikeRefusal = /cannot|don't have the capability|can't play|as an ai/i.test(msgText);
                     if (taskMode === "json" || looksLikeRefusal) {
                         jsonModeNudges++;
@@ -1299,6 +1299,31 @@ async function runExportJob(body, jobId) {
     }
 }
 
+function extractContentText(content) {
+    if (content == null) return "";
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) {
+        const joined = content
+            .map((part) => {
+                if (typeof part === "string") return part;
+                if (part && typeof part === "object") {
+                    if (typeof part.text === "string") return part.text;
+                    if (typeof part.content === "string") return part.content;
+                }
+                return "";
+            })
+            .filter(Boolean)
+            .join("\n");
+        return joined || JSON.stringify(content);
+    }
+    if (typeof content === "object") {
+        if (typeof content.text === "string") return content.text;
+        if (typeof content.content === "string") return content.content;
+        return JSON.stringify(content);
+    }
+    return String(content);
+}
+
 async function runTestJob(body, jobId) {
     const taskMode = body.taskMode === "other" ? "other" : body.taskMode === "json" ? "json" : (body.permitName ? "json" : "other");
     const rawUrl = String(body.url || "").trim();
@@ -1314,7 +1339,7 @@ async function runTestJob(body, jobId) {
             new SystemMessage("You are a helpful AI assistant. Answer the user's request clearly and concisely."),
             new HumanMessage(rawPrompt),
         ]);
-        const finalText = typeof aiMsg?.content === "string" ? aiMsg.content : JSON.stringify(aiMsg?.content || "");
+        const finalText = extractContentText(aiMsg?.content);
         const payload = {
             success: true,
             message: "AI response generated",
@@ -1376,7 +1401,7 @@ async function runTestJob(body, jobId) {
         { recursionLimit: 30 }
     );
 
-    const finalMessage = aiResult.messages.at(-1)?.content || "";
+    const finalMessage = extractContentText(aiResult.messages.at(-1)?.content);
     const title = await page.title();
 
     const payload = {
