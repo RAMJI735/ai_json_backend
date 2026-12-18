@@ -11,44 +11,29 @@ const {
     saveWorkflowJson,
 } = require("./workflowExporter");
 require("dotenv").config({ path: path.join(__dirname, ".env"), override: true });
-
 const app = express();
 const PORT = 8000;
 
-const allowedOrigins = new Set([
-    "https://ai-json-six.vercel.app",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    ...String(process.env.CORS_ORIGINS || "")
-        .split(",")
-        .map((o) => o.trim().replace(/\/+$/, ""))
-        .filter(Boolean),
-]);
+app.use(cors({
+    origin: [
+        "https://ai-json-six.vercel.app",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+    ],
+    credentials: true
+}));
 
-const corsOptions = {
-    origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        const cleanOrigin = origin.replace(/\/+$/, "");
-        if (allowedOrigins.has(cleanOrigin) || /^https?:\/\/localhost(?::\d+)?$/i.test(cleanOrigin)) {
-            return callback(null, true);
-        }
-        return callback(new Error(`Not allowed by CORS: ${origin}`));
-    },
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
-    credentials: true,
-    optionsSuccessStatus: 204,
-};
-
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => {
     if (req.headers["access-control-request-private-network"] === "true") {
         res.setHeader("Access-Control-Allow-Private-Network", "true");
     }
     next();
 });
-app.use(cors(corsOptions));
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Your API routes below
 
 let browserContext = null;
 let launchingPromise = null;
