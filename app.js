@@ -15,15 +15,40 @@ require("dotenv").config({ path: path.join(__dirname, ".env"), override: true })
 const app = express();
 const PORT = 8000;
 
+const allowedOrigins = new Set([
+    "https://ai-json-six.vercel.app",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    ...String(process.env.CORS_ORIGINS || "")
+        .split(",")
+        .map((o) => o.trim().replace(/\/+$/, ""))
+        .filter(Boolean),
+]);
+
+const corsOptions = {
+    origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        const cleanOrigin = origin.replace(/\/+$/, "");
+        if (allowedOrigins.has(cleanOrigin) || /^https?:\/\/localhost(?::\d+)?$/i.test(cleanOrigin)) {
+            return callback(null, true);
+        }
+        return callback(new Error(`Not allowed by CORS: ${origin}`));
+    },
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    credentials: true,
+    optionsSuccessStatus: 204,
+};
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(
-    cors({
-        origin: true,
-        methods: ["GET", "POST", "PUT", "DELETE"],
-        credentials: true,
-    })
-);
+app.use((req, res, next) => {
+    if (req.headers["access-control-request-private-network"] === "true") {
+        res.setHeader("Access-Control-Allow-Private-Network", "true");
+    }
+    next();
+});
+app.use(cors(corsOptions));
 
 let browserContext = null;
 let launchingPromise = null;
@@ -115,7 +140,7 @@ async function getBrowserContext() {
     return launchingPromise;
 }
 
-async function performLogin(page) {
+async function performLogin(page, credentials = {}) {
     const form = page.locator("form.login-form");
     const isLoginVisible = await form
         .waitFor({ state: "visible", timeout: 5000 })
@@ -126,11 +151,38 @@ async function performLogin(page) {
         return; // Already logged in (or login form not present)
     }
 
-    await form.locator('input[name="Username"]').fill("fct");
-    await form.locator('input[name="Password"]').fill("Fct7220100@");
-    await form.locator('input[name="remember"]').check();
-    await form.getByRole("button", { name: "Login" }).click();
-    await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => { });
+    const customUser = String(credentials.username || "").trim();
+    const customPass = String(credentials.password || "").trim();
+    const hasCustom = Boolean(customUser || customPass);
+    const defaultUser = process.env.PERMITEYES_USERNAME || "fct";
+    const defaultPass = process.env.PERMITEYES_PASSWORD || "Fct7220100@";
+
+    const tryCredentials = async (user, pass) => {
+        await form.locator('input[name="Username"]').fill(user);
+        await form.locator('input[name="Password"]').fill(pass);
+        const remember = form.locator('input[name="remember"]');
+        if ((await remember.count()) > 0) {
+            await remember.check().catch(() => { });
+        }
+        await form.getByRole("button", { name: "Login" }).click();
+        await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => { });
+        await page.waitForTimeout(400);
+        const stillOnLogin = await form.isVisible().catch(() => false);
+        return !stillOnLogin;
+    };
+
+    if (hasCustom) {
+        const ok = await tryCredentials(customUser || defaultUser, customPass || defaultPass);
+        if (!ok) {
+            throw new Error("PermitEyes login failed with the provided Username/Password.");
+        }
+        return;
+    }
+
+    const defaultOk = await tryCredentials(defaultUser, defaultPass);
+    if (!defaultOk) {
+        throw new Error("Default PermitEyes login failed. Please enter PermitEyes Username and Password.");
+    }
 }
 
 const DEFAULT_LM_STUDIO_URL = "http://localhost:1235/v1";
@@ -1110,7 +1162,7 @@ async function runExportJob(body, jobId) {
     });
 
     setProgress(jobId, 25, "Checking login...");
-    await performLogin(page);
+    await performLogin(page, { username: body.username, password: body.password });
 
     if (permitName) {
         setProgress(jobId, 38, `Opening "${permitName}" form...`);
@@ -1221,7 +1273,7 @@ async function runTestJob(body, jobId) {
 
     if (/permiteyes/i.test(targetUrl)) {
         setProgress(jobId, 30, "Checking login...");
-        await performLogin(page);
+        await performLogin(page, { username: body.username, password: body.password });
     }
 
     const agent = await buildAgentForPage(
