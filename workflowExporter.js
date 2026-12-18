@@ -2180,13 +2180,38 @@ function buildWorkflowEnvelope(rawForm, sectionActivities, template, options = {
             ];
         } else if (sec._isDemolitionSection && nextSec) {
             routes = [{ Name: "Route for Demolition Application PDF", ToActivity: "Demolition Application PDF", Conditions: [] }];
+            const demoMeta = options.backOffice?.townMeta || options.backOffice?.issuePermit?.printTemplateMeta || options.backOffice?.issueCO || {};
+            const demoSealUrl = demoMeta.sealUrl || demoMeta.logoUrl || "";
+            const demoDeptLines = Array.isArray(demoMeta.departmentLines) && demoMeta.departmentLines.length
+                ? demoMeta.departmentLines
+                : [demoMeta.deptTitle || `${town} ${department} Department`, ...(demoMeta.deptAddressLines || [])].filter(Boolean);
+            const demoHeaderHtml = demoSealUrl || demoDeptLines.length
+                ? `<div style='display:flex;justify-content:center;align-items:center;gap:10px;margin-bottom:10px;'>${demoSealUrl ? `<img src='${escapeHtml(demoSealUrl)}' style='width:72px;height:72px;object-fit:contain;' />` : ""}<div>${demoDeptLines.map((l, i) => `<div style='${i === 0 ? "font-size:14px;font-weight:bold;line-height:18px;" : "font-size:10px;line-height:14px;"}'>${escapeHtml(l)}</div>`).join("")}</div></div>`
+                : "";
+            const demHtml =
+                `<div class='permit-wrapper' style='font-family:Arial,Helvetica,sans-serif;font-size:11px;padding:12px;'>` +
+                `${demoHeaderHtml}` +
+                `<div style='margin-bottom:14px;'><h2 style='margin:0;font-size:18px;font-weight:bold;'>Demolition Application</h2></div>` +
+                `<hr style='border:none;border-top:1px solid #ccc;margin-bottom:16px;'>` +
+                `<div style='font-size:11px;line-height:1.6;margin-bottom:12px;'>YOU HAVE TO PROVIDE THE FOLLOWING LETTERS OR APPROVALS FROM THE PROPER AGENCY OR PROFESSIONAL:</div>` +
+                `<ul style='font-size:11px;margin-top:0;margin-bottom:20px;'><li>A letter that there is or there is no Asbestos present</li><li>Attach Rodent Control Report</li><li>Obtain a Wiring Permit</li><li>Obtain a Plumbing Permit</li><li>Sign off from Fire Department and Board of Health</li></ul>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:12px;'><tr><td style='width:18%;font-size:11px;'>Demolition Address</td><td style='width:82%;color:#993333;font-weight:bold;font-size:11px;'>\${DemolitionAddress}</td></tr></table>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:12px;'><tr><td style='width:10%;font-size:11px;'>City</td><td style='width:22%;color:#993333;font-weight:bold;font-size:11px;'>\${DemCity}</td><td style='width:10%;font-size:11px;'>State</td><td style='width:22%;color:#993333;font-weight:bold;font-size:11px;'>\${DemState}</td><td style='width:10%;font-size:11px;'>Zip</td><td style='width:26%;color:#993333;font-weight:bold;font-size:11px;'>\${DemZip}</td></tr></table>` +
+                `<div style='margin-bottom:12px;'><span style='font-size:11px;'>What is being Demolished (Include Size): </span><span style='color:#993333;font-weight:bold;font-size:11px;'>\${Demolished}</span></div>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:12px;'><tr><td style='width:15%;font-size:11px;'>Owner Name</td><td style='width:35%;color:#993333;font-weight:bold;font-size:11px;'>\${DemOwnerName}</td><td style='width:15%;font-size:11px;'>Telephone</td><td style='width:35%;color:#993333;font-weight:bold;font-size:11px;'>\${DemOwnerPhone}</td></tr></table>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:12px;'><tr><td style='width:15%;font-size:11px;'>Contractor</td><td style='width:20%;color:#993333;font-weight:bold;font-size:11px;'>\${DemContrName}</td><td style='width:15%;font-size:11px;'>Lic. No.</td><td style='width:20%;color:#993333;font-weight:bold;font-size:11px;'>\${DemLicNum}</td><td style='width:15%;font-size:11px;'>Telephone</td><td style='width:15%;color:#993333;font-weight:bold;font-size:11px;'>\${DemContrPhone}</td></tr></table>` +
+                `<div style='margin-bottom:12px;font-size:11px;'>If using a dumpster, did you get approval from the Fire Department? <span style='color:#993333;font-weight:bold;'>\${DemDumpsApproval}</span></div>` +
+                `<div style='margin-bottom:12px;'><span style='font-size:11px;'>Where will Debris be Disposed to: </span><span style='color:#993333;font-weight:bold;font-size:11px;'>\${DemDebrisDisposed}</span></div>` +
+                `<table style='width:100%;border-collapse:collapse;margin-bottom:16px;'><tr><td style='width:20%;font-size:11px;'>When will you start</td><td style='width:30%;color:#993333;font-weight:bold;font-size:11px;'>\${DemStart}</td><td style='width:20%;font-size:11px;'>When will you Finish</td><td style='width:30%;color:#993333;font-weight:bold;font-size:11px;'>\${DemFinish}</td></tr></table>` +
+                `<div style='margin-bottom:20px;font-size:11px;'>Oil Tanks or similar storage tanks present on the site and have they been properly removed? <span style='color:#993333;font-weight:bold;'>\${OilTanks}</span></div>` +
+                `<table style='width:100%;border-collapse:collapse;'><tr><td style='width:75%;font-size:11px;'>I do hereby certify under the pains &amp; penalties of perjury that the information provided above is true and correct.</td></tr><tr><td><div style='color:#993333;font-weight:bold;font-size:11px;'>\${DemDeclaration}</div></td></tr></table>` +
+                `<table><tr><td style='width:10%;font-size:11px;'>Date</td><td style='width:90%;color:#993333;font-weight:bold;font-size:11px;'>\${DemDate}</td></tr></table></div>`;
             extraIntakeActivities.push({
                 ActivityName: "Demolition Application PDF",
                 Type: "printtemplate",
                 AutoContinue: true,
                 DocumentNameFormula: [{ Value: "Demolition Application", IsOtherwise: true }],
-                MigrationHTMLTemplate:
-                    "<div style='font-family:Arial,Helvetica,sans-serif;font-size:11px;padding:12px;'><h2>Demolition Application</h2><p><b>Address:</b> ${DemolitionAddress}, ${DemCity}, ${DemState} ${DemZip}</p><p><b>Description:</b> ${Demolished}</p><p><b>Owner:</b> ${DemOwnerName} (${DemOwnerPhone})</p><p><b>Contractor:</b> ${DemContrName} | Lic: ${DemLicNum} | ${DemContrPhone}</p><p><b>Disposal Site:</b> ${DemDebrisDisposed} | Start: ${DemStart} | Finish: ${DemFinish}</p></div>",
+                MigrationHTMLTemplate: demHtml,
                 Fields: [],
                 Routes: [{ Name: "Complete Demolition Application PDF", ToActivity: nextSec.ActivityName, Conditions: [] }],
             });
@@ -2263,12 +2288,17 @@ function buildWorkflowEnvelope(rawForm, sectionActivities, template, options = {
                     Conditions: [],
                 },
             ];
-            const wcMeta = options.backOffice?.issuePermit?.printTemplateMeta || {};
-            const wcLogoImg = wcMeta.logoUrl ? `<img src='${wcMeta.logoUrl}' style='width:72px;height:72px;object-fit:contain;margin-right:12px;' />` : "";
-            const wcAddrHtml = (wcMeta.deptAddressLines || []).map((l) => `<div style='font-size:10px;line-height:14px;'>${l}</div>`).join("");
+            const wcMeta = options.backOffice?.townMeta || options.backOffice?.issuePermit?.printTemplateMeta || options.backOffice?.issueCO || {};
+            const wcSealUrl = wcMeta.sealUrl || wcMeta.logoUrl || "";
+            const wcDeptLines = Array.isArray(wcMeta.departmentLines) && wcMeta.departmentLines.length
+                ? wcMeta.departmentLines
+                : [wcMeta.deptTitle || `${town} ${department} Department`, ...(wcMeta.deptAddressLines || [])].filter(Boolean);
+            const wcDeptTitle = wcDeptLines[0] || `${town} ${department} Department`;
+            const wcLogoImg = wcSealUrl ? `<img src='${escapeHtml(wcSealUrl)}' style='width:72px;height:72px;object-fit:contain;margin-right:12px;' />` : "";
+            const wcAddrHtml = wcDeptLines.slice(1).map((l) => `<div style='font-size:10px;line-height:14px;'>${escapeHtml(l)}</div>`).join("");
             const wcPdfHtml =
                 `<html><head><style>.town-logo{width:80px;height:80px;}.dept-title{font-size:14px;font-weight:bold;line-height:18px;}.header-inner{display:flex;justify-content:center;align-items:center;gap:10px;margin-bottom:8px;}</style></head>` +
-                `<div class='header-inner'>${wcLogoImg ? `<div>${wcLogoImg}</div>` : ""}<div><div class='dept-title'>${wcMeta.deptTitle || `${town} ${department} Department`}</div>${wcAddrHtml}</div></div>` +
+                `<div class='header-inner'>${wcLogoImg ? `<div>${wcLogoImg}</div>` : ""}<div><div class='dept-title'>${escapeHtml(wcDeptTitle)}</div>${wcAddrHtml}</div></div>` +
                 `<div class='permit-wrapper' style='font-family:Arial,Helvetica,sans-serif;font-size:10px;padding:10px;'>` +
                 `<div style='font-size:12px;margin-bottom:14px;'>Workers Compensation Insurance affidavit must be completed and submitted with this application. Failure to provide this affidavit will result in the denial of the issuance of the building permit.</div>` +
                 `<div style='font-size:12px;margin-bottom:14px;'>Worker's Compensation Insurance affidavit: Builders/Contractors/Electricians/Plumber — TO BE FILED WITH THE PERMITTING AUTHORITY</div>` +
@@ -3127,16 +3157,167 @@ function pickFieldToken(formFieldNames, candidates, fallback) {
     return fallback;
 }
 
+function buildSandwichGridPermitHtml({ meta, deptLines, sealUrl, permitLabel, town, costToken, workDescToken, hasContractorPicker, formFieldNames }) {
+    const appHeaders = (Array.isArray(meta.appDetailsHeaders) && meta.appDetailsHeaders.length >= 6
+        ? meta.appDetailsHeaders.slice(0, 6)
+        : ["App No.", "Date Issued", "Permit No.", "FEE:$", "Receipt No.", "Date Paid"]
+    ).map(escapeHtml);
+
+    const hasMblField = Boolean(formFieldNames?.has?.("SiteMBL"));
+    const hasSepMapFields = Boolean(formFieldNames?.has?.("Map"));
+    const rawRows = Array.isArray(meta.leftGridRows) && meta.leftGridRows.length > 0
+        ? meta.leftGridRows
+        : [
+            "GIS No.", "Parcel", "Unit No.", "Category", "Project No.", "Permit No.",
+            "Est. Cost", "Auth. No.", "Balance Due", "Const. Class", "Use Group",
+            "Lot Size", "Zoning", "Units Gained", "Units Lost", "Dig Safe No",
+        ];
+
+    const normalizedRows = [];
+    for (let i = 0; i < rawRows.length; i++) {
+        const lbl = String(rawRows[i] || "").replace(/:\s*$/, "").trim();
+        if (!lbl) continue;
+        if (!hasSepMapFields && /^map$/i.test(lbl) && /^block$/i.test(String(rawRows[i + 1] || "").replace(/:\s*$/, "").trim())) {
+            normalizedRows.push({ label: hasMblField ? "Map Block Lot" : "Parcel", token: hasMblField ? "SiteMBL" : "ParcelID" });
+            while (i + 1 < rawRows.length && /^(block|lot)$/i.test(String(rawRows[i + 1] || "").replace(/:\s*$/, "").trim())) {
+                i++;
+            }
+            continue;
+        }
+        const mapToken = (text) => {
+            if (/^gis/i.test(text)) return "GisNo";
+            if (/^parcel/i.test(text)) return hasMblField && !formFieldNames?.has?.("ParcelID") ? "SiteMBL" : "ParcelID";
+            if (/map.*lot|mbl/i.test(text)) return "SiteMBL";
+            if (/^unit/i.test(text)) return "SiteUnitNo";
+            if (/^category/i.test(text)) return "Category";
+            if (/^project/i.test(text)) return "ProjectNo";
+            if (/^permit\s*no/i.test(text)) return "GENERATED_APPLICATION_NUMBER";
+            if (/cost/i.test(text)) return costToken;
+            if (/auth/i.test(text)) return "AuthNo";
+            if (/balance/i.test(text)) return "BalanceDue";
+            if (/const.*class/i.test(text)) return "ConstClass";
+            if (/use\s*group/i.test(text)) return pickFieldToken(formFieldNames, ["UseGroup", "CurrentUse", "TypeOfOccupancy"], "UseGroup");
+            if (/lot\s*size/i.test(text)) return pickFieldToken(formFieldNames, ["LotSize", "LotArea"], "LotSize");
+            if (/zoning/i.test(text)) return "SiteZone";
+            if (/units?\s*gained/i.test(text)) return "UnitsGained";
+            if (/units?\s*lost/i.test(text)) return "UnitsLost";
+            if (/dig\s*safe/i.test(text)) return "DigSafeNo";
+            return toPascalIdentifier(text);
+        };
+        normalizedRows.push({ label: lbl, token: mapToken(lbl) });
+    }
+
+    const leftRowsHtml = normalizedRows
+        .map((r) => `<tr><th>${escapeHtml(r.label)}</th><td>\${${r.token}}</td></tr>`)
+        .join("");
+
+    const deptTitle = deptLines[0] || `${town} Building Department`;
+    const deptAddrHtml = deptLines.slice(1).map((l) => `<div class='dept-address'>${escapeHtml(l)}</div>`).join("");
+    const logoHtml = sealUrl ? `<div><img src='${escapeHtml(sealUrl)}' class='town-logo' alt='Town Seal'/></div>` : "";
+    const licPersonExpr = hasContractorPicker ? "${CLICENSESELECTION_CONTACT_NAME} ${ConName}" : "${ConName}";
+    const licNumExpr = hasContractorPicker ? "${ConLicNum} ${BusLicNum}" : "${ConLicNum}";
+    const titleUpper = (meta.permitTitle || `${permitLabel} Permit`).replace(/\bpermit\b/i, "PERMIT").toUpperCase();
+    const fullPermitTitle = /PERMIT/i.test(titleUpper) ? titleUpper : `${titleUpper} PERMIT`;
+
+    const inspBoxes = Array.isArray(meta.inspectionBoxes) && meta.inspectionBoxes.length > 0
+        ? `<div class='inspection-wrapper'>${meta.inspectionBoxes.map((b) => `<div class='inspection-box'><div class='inspection-title'>${escapeHtml(b.heading || "Inspections")}</div>${(b.items || []).map((it) => `<div class='inspection-line'>${escapeHtml(it)}:</div>`).join("")}</div>`).join("")}</div>`
+        : "";
+
+    const payHeaders = (Array.isArray(meta.paymentHeaders) && meta.paymentHeaders.length >= 6
+        ? meta.paymentHeaders.slice(0, 6)
+        : ["Permit Type", "Inspector Name", "Receipt No.", "Date Paid", "Check No.", "Total Paid Amount"]
+    ).map((h) => h.replace(/:\s*$/, "").trim()).map(escapeHtml);
+
+    return `<html><head><style>*{box-sizing:border-box;}@page{size:auto;margin:6mm;}html,body{margin:0;padding:0;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:10px;line-height:1.15;color:#000;}body{padding:4px;}.permit-page{width:100%;margin:auto;background:#fff;}table{border-collapse:collapse;width:100%;}table,tr,td,th,div{page-break-inside:avoid;}.top-grid th,.top-grid td,.left-grid th,.left-grid td,.bottom-grid th,.bottom-grid td{border:1px solid #000;padding:3px 5px;font-size:9.5px;}.top-grid th,.bottom-grid th{font-weight:bold;text-align:center;}.top-grid td,.bottom-grid td,.left-grid td{color:#8f4d4d;font-style:italic;}.header-inner{display:flex;justify-content:center;align-items:center;gap:10px;margin-bottom:8px;}.town-logo{width:72px;height:72px;object-fit:contain;}.dept-title{font-size:15px;font-weight:bold;line-height:20px;}.dept-address{font-size:11px;line-height:15px;}.content-section{display:flex;align-items:flex-start;gap:12px;margin-top:6px;}.left-grid{width:205px;}.left-grid th{width:110px;text-align:left;}.right-side{flex:1;}.commonwealth,.town-title{text-align:center;font-size:13px;font-weight:bold;margin-top:2px;}.permit-title{text-align:center;font-size:17px;font-weight:bold;margin-top:4px;}.permission-title{margin-top:8px;font-size:11px;font-weight:bold;font-style:italic;}.licensed-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;margin-top:6px;margin-bottom:4px;}.licensed-label,.license-text{font-size:11px;font-weight:bold;font-style:italic;}.licensed-value,.license-value{color:#8f4d4d;font-style:italic;}.section-separator{border-bottom:1px solid #000;margin-bottom:8px;}.line-row{margin-top:7px;border-bottom:1px solid #000;padding-bottom:4px;}.line-label{display:inline-block;width:72px;font-size:10px;font-weight:bold;font-style:italic;}.line-value{color:#8f4d4d;font-style:italic;font-size:10px;}.insp-stmt{margin-top:6px;font-size:9.5px;}.dates-row{display:flex;justify-content:space-between;margin-top:10px;font-size:10.5px;}.date-label{font-weight:bold;font-style:italic;}.date-value{margin-left:6px;color:#8f4d4d;font-style:italic;}.work-row{margin-top:8px;font-size:10.5px;}.work-label{font-weight:bold;font-style:italic;}.work-description{color:#8f4d4d;font-style:italic;}.street-note{text-align:center;font-size:9px;font-weight:bold;margin-top:8px;}.inspection-wrapper{display:flex;border:1px solid #000;margin-top:5px;}.inspection-box{flex:1;min-height:55px;padding:4px 6px;font-size:9.5px;}.inspection-box:not(:last-child){border-right:1px solid #000;}.inspection-title{font-size:10.5px;font-weight:bold;text-decoration:underline;margin-bottom:3px;}.inspection-line{line-height:14px;}.warning-section{border:1px solid #000;border-top:none;padding:4px 6px;font-size:9.5px;font-weight:bold;}.footer-note{border:1px solid #000;border-top:none;padding:4px 6px;font-size:9px;}.signature-section{border:1px solid #000;border-top:none;height:46px;position:relative;overflow:hidden;}.signature-image{position:absolute;right:20px;top:3px;width:130px;height:32px;display:flex;align-items:center;justify-content:center;}.signature-image img{max-width:100%;max-height:100%;object-fit:contain;}.signature-name{position:absolute;right:20px;bottom:3px;font-size:9.5px;}</style></head><body><div class='permit-page'><div class='header-inner'>${logoHtml}<div><div class='dept-title'>${escapeHtml(deptTitle)}</div>${deptAddrHtml}</div></div><table class='top-grid'><tr><th>${appHeaders[0]}</th><th>${appHeaders[1]}</th><th>${appHeaders[2]}</th><th>${appHeaders[3]}</th><th>${appHeaders[4]}</th><th>${appHeaders[5]}</th></tr><tr><td>\${APPLICATION_NUMBER}</td><td>\${PermitIssueDate}</td><td>\${GENERATED_APPLICATION_NUMBER}</td><td>\${TOTAL_FEES_PAID}</td><td>\${RECEIPT_NUMBER}</td><td>\${PAID_DATE}</td></tr></table><div class='content-section'><table class='left-grid'>${leftRowsHtml}</table><div class='right-side'>${meta.stateName ? `<div class='commonwealth'>${escapeHtml(meta.stateName)}</div>` : ""}<div class='town-title'>${escapeHtml((meta.townBannerName || `TOWN OF ${town}`).toUpperCase())}</div><div class='permit-title'>${escapeHtml(fullPermitTitle)}</div><div class='permission-title'>PERMISSION IS HEREBY GRANTED TO:</div><div class='licensed-row'><span class='licensed-label'>Licensed Person:</span><span class='licensed-value'>${licPersonExpr}</span><span class='license-text'>License:</span><span class='license-value'>${licNumExpr}</span></div><div class='section-separator'></div><div class='line-row'><span class='line-label'>Owner:</span><span class='line-value'>\${OwnerName}</span></div><div class='line-row'><span class='line-label'>Applicant:</span><span class='line-value'>\${AppName}</span></div><div class='line-row'><span class='line-label'>At:</span><span class='line-value'>\${SiteAddress}</span></div><div class='line-row'><span class='line-label'>Remarks:</span><span class='line-value'>\${GeneralRemark}</span></div>${meta.inspectionStatement ? `<div class='insp-stmt'>${escapeHtml(meta.inspectionStatement)}</div>` : ""}</div></div><div class='dates-row'><div><span class='date-label'>ISSUED ON:</span><span class='date-value'>\${PermitIssueDate}</span></div>${meta.hasAmendedOn !== false ? "<div><span class='date-label'>AMENDED ON:</span><span class='date-value'>${AmendedOn}</span></div>" : ""}<div><span class='date-label'>EXPIRES ON:</span><span class='date-value'>\${ExpiresOn}</span></div></div><div class='work-row'><span class='work-label'>TO PERFORM THE FOLLOWING WORK:</span> <span class='work-description'>\${${workDescToken}}</span></div><div class='street-note'>${escapeHtml(meta.streetNote || "POST THIS CARD SO IT IS VISIBLE FROM THE STREET")}</div>${inspBoxes}${meta.warningText ? `<div class='warning-section'>${escapeHtml(meta.warningText)}</div>` : ""}${meta.footerNote ? `<div class='footer-note'>${escapeHtml(meta.footerNote)}</div>` : ""}<div class='signature-section'><div class='signature-image'>\${PermitIssuer_imagePath}</div><div class='signature-name'>\${PermitIssuer}</div></div><table class='bottom-grid'><tr><th>${payHeaders[0]}</th><th>${payHeaders[1]}</th><th>${payHeaders[2]}</th><th>${payHeaders[3]}</th><th>${payHeaders[4]}</th><th>${payHeaders[5]}</th></tr><tr><td>${escapeHtml(permitLabel)} Permit</td><td>\${INSP_SDL_USER}</td><td>\${RECEIPT_NUMBER}</td><td>\${PAID_DATE}</td><td>\${CheckNo}</td><td>\${TOTAL_FEES_PAID}</td></tr></table></div></body></html>`;
+}
+
+function buildMillvilleGridPermitHtml({ meta, deptLines, sealUrl, permitLabel, town, costToken, workDescToken, formFieldNames }) {
+    const inspRows = (Array.isArray(meta.inspectionRows) && meta.inspectionRows.length > 0
+        ? meta.inspectionRows
+        : ["Footing/Foundation", "Rough Frame", "Insulation", "Final"]
+    );
+    const inspRowsHtml = inspRows
+        .map((r, i) => `<tr class='inspection-row'><td>${escapeHtml(r)}</td><td>\${Inspection${i + 1}_By}</td><td>\${Inspection${i + 1}_Date}</td></tr>`)
+        .join("");
+
+    const approvalDepts = (Array.isArray(meta.approvalDepts) && meta.approvalDepts.length > 0
+        ? meta.approvalDepts
+        : ["Building", "Planning", "Assessor", "Electrical", "Fire", "Health", "Plumbing", "Gas", "Water"]
+    );
+    const approvalRowsHtml = approvalDepts
+        .map((d) => {
+            const key = String(d || "").replace(/[^a-zA-Z0-9]/g, "") || "Dept";
+            return `<tr><td>${escapeHtml(d)}</td><td>\${${key}Approval_By}</td><td>\${${key}Approval_Date}</td></tr>`;
+        })
+        .join("");
+
+    const deptTitle = deptLines[0] || `${town} Building Department`;
+    const deptSubHtml = deptLines.slice(1).map((l, i, arr) => `<div class='${i === arr.length - 1 && /[\d-]{7,}/.test(l) ? "dept-phone" : "dept-address"}'>${escapeHtml(l)}</div>`).join("");
+    const useToken = pickFieldToken(formFieldNames, ["CurrentUse", "UseGroup", "TypeOfOccupancy"], "UseGroup");
+    const constToken = pickFieldToken(formFieldNames, ["ConstructionType", "ConstType"], "ConstructionType");
+    const unitSuffix = formFieldNames?.has?.("SiteUnitNo") ? " (UnitNo.${SiteUnitNo})" : "";
+    const hasCslPicker = Boolean(formFieldNames?.has?.("CSLSelection"));
+    const cslExpr = hasCslPicker ? "${CSLSelection_PROF_LIC_NUM} ${LCSLicNum}" : "${LCSLicNum}";
+
+    const showContractorRows = meta.hasPEGContractor || (!formFieldNames?.has?.("LCSName") && !hasCslPicker);
+    const contractorBlockHtml = showContractorRows
+        ? `<div class='flex-row'><div class='field'><span class='label'>Contractor Name :</span><span class='value'>\${BusName} \${ConName}</span></div><div class='field'><span class='label'># :</span><span class='value'>\${ConLicNum} \${BusLicNum}</span></div></div>`
+        : `<div class='flex-row'><div class='field'><span class='label'>Lic Const. Sup. :</span><span class='value'>\${LCSName}</span></div><div class='field'><span class='label'># :</span><span class='value'>${cslExpr}</span></div></div>` +
+          (formFieldNames?.has?.("HICName") ? `<div class='flex-row'><div class='field'><span class='label'>Home Imp. Contractor :</span><span class='value'>\${HICName}</span></div><div class='field'><span class='label'># :</span><span class='value'>\${HICLicNum}</span></div></div>` : "");
+
+    const buildingSizeHtml = formFieldNames?.has?.("BuildingSizeLength") || formFieldNames?.has?.("BuildingSizeWidth")
+        ? `<div class='flex-row'><div class='field'><span class='label'>Building Size :</span></div><div class='field'><span class='label'>Length :</span><span class='value'>\${BuildingSizeLength}</span></div><div class='field'><span class='label'>Width :</span><span class='value'>\${BuildingSizeWidth}</span></div><div class='field'><span class='label'>Height :</span><span class='value'>\${BuildingSizeHeight}</span></div></div>`
+        : "";
+
+    const clauses = Array.isArray(meta.footerClauses) && meta.footerClauses.length >= 2
+        ? meta.footerClauses
+        : [
+            "WORK SHALL NOT PROCEED UNTIL THE INSPECTOR HAS APPROVED THE VARIOUS STAGES OF CONSTRUCTION.",
+            "PERMIT WILL BECOME NULL AND VOID IF CONSTRUCTION IS NOT STARTED WITHIN SIX MONTHS OF DATE THE PERMIT IS ISSUED AS NOTED ABOVE.",
+            "MINIMUM OF THREE CALLED INSPECTIONS REQUIRED FOR ALL CONSTRUCTION WORK: 1. FOUNDATION OR FOOTING. 2. PRIOR TO COVERING STRUCTURAL MEMBERS. READY FOR LATH OR FINISH COVERINGS. 3. FINAL INSPECTION BEFORE OCCUPANCY.",
+            "APPROVED PLANS MUST BE RETAINED ON JOB AND THIS CARD POSTED UNTIL FINAL INSPECTION HAS BEEN MADE. WHERE A CERTIFICATE OF OCCUPANCY IS REQUIRED, SUCH BUILDING SHALL NOT BE OCCUPIED UNTIL FINAL INSPECTION HAS BEEN MADE.",
+        ];
+    const leftClauses = clauses.filter((_, i) => i % 2 === 0).map((c, i) => `<div class='small'${i > 0 ? " style='margin-top:4px;'" : ""}>${escapeHtml(c)}</div>`).join("");
+    const rightClauses = clauses.filter((_, i) => i % 2 === 1).map((c, i) => `<div class='small'${i > 0 ? " style='margin-top:4px;'" : ""}>${escapeHtml(c)}</div>`).join("");
+    const rawTitle = (meta.permitTitle || `${permitLabel} PERMIT`).toUpperCase();
+
+    return `<html><head><style>@page{size:A4 portrait;margin:3mm;}html,body{margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:9px;background:#fff;height:100%;}*{box-sizing:border-box;}table{border-collapse:collapse;border-spacing:0;}.permit-page{width:100%;max-height:100%;page-break-inside:avoid;overflow:hidden;}.main-table{width:100%;border:2px solid #000;table-layout:fixed;page-break-inside:avoid;}.main-table>tbody>tr>td{padding:2px;vertical-align:top;}.left-panel{width:41%;vertical-align:top;}.inspection-container{border:1px solid #000;overflow:hidden;}.inspection-table{width:100%;border-collapse:collapse;table-layout:fixed;}.inspection-table th,.inspection-table td{border:1px solid #000;padding:2px 3px;font-size:7.5px;}.inspection-table th{font-size:8px;font-weight:bold;text-align:center;height:20px;}.inspection-title{font-size:9px!important;font-weight:bold!important;text-align:center!important;height:24px!important;}.inspection-row td{height:19px;vertical-align:middle;}.inspection-remarks{height:30px;vertical-align:top;font-size:7.5px!important;padding:2px;}.approvals-container{border:1px solid #000;margin-top:2px;width:100%;}.approvals-title{font-size:9px;font-weight:bold;text-align:center;padding:3px;border-bottom:1px solid #000;}.approvals-table{width:100%;table-layout:fixed;border-collapse:collapse;border-spacing:0;}.approvals-table td{border:1px solid #000!important;height:17px;padding:1px 3px;font-size:7.5px;vertical-align:middle;}.approvals-table td:nth-child(1){width:45%;}.approvals-table td:nth-child(2){width:27.5%;}.approvals-table td:nth-child(3){width:27.5%;}.right-panel{width:59%;vertical-align:top;}.right-top{border:1px solid #000;padding:5px 6px;}.header-section{display:flex;align-items:flex-start;gap:8px;}.header-logo{width:65px;flex-shrink:0;text-align:center;}.header-logo img{width:48px;height:48px;display:block;margin:auto;object-fit:contain;}.dept-section{flex:1;margin-left:2px;}.dept-title{font-size:10px;font-weight:bold;}.dept-address,.dept-phone{font-size:8px;line-height:10px;}.permit-title{text-align:center;margin-top:3px;font-size:13px;font-weight:bold;letter-spacing:.3px;color:#2b3440;}.info-section{padding:4px 2px 0;}.info-row{display:flex;align-items:flex-start;margin-bottom:3px;}.info-label{width:62px;font-size:7.5px;color:#333;flex-shrink:0;}.info-value{font-size:7.5px;color:#9b3f3f;font-style:italic;line-height:1.2;word-break:break-word;border-bottom:1px solid #d9d9d9;}.info-note{text-align:center;font-size:7px;color:#000;margin-top:1px;}.flex-row{display:flex;justify-content:space-between;align-items:flex-start;margin-top:3px;gap:6px;}.field{display:flex;align-items:flex-start;}.label{font-size:7.5px;color:#333;margin-right:3px;white-space:nowrap;}.value{color:#9b3f3f;font-style:italic;font-size:7.5px;}.remarks-section{margin-top:3px;font-size:7.5px;line-height:1.2;}.remarks-value{color:#9b3f3f;font-style:italic;margin-left:3px;word-break:break-word;white-space:pre-wrap;}.remarks-text{margin-top:2px;font-size:7px;color:#333;}.right-bottom{border:1px solid #000;padding:5px 6px;margin-top:2px;}.bottom-columns{width:100%;border-collapse:collapse;table-layout:fixed;}.bottom-columns td{vertical-align:top;padding:0 5px 0 0;}.bottom-columns td:last-child{padding:0 0 0 5px;}.small{font-size:6.5px;line-height:1.2;color:#333;}.permit-details{margin-top:4px;}.permit-detail{font-size:7.5px;margin-bottom:4px;}.red-value{color:#9b3f3f;font-style:italic;font-weight:600;font-size:8px;}.signature-area{text-align:right;margin-top:8px;}.signature-img{width:100px;height:34px;display:flex;align-items:center;justify-content:center;overflow:hidden;margin-left:auto;}.signature-img img{max-width:100%;max-height:100%;object-fit:contain;}.signature-name{font-size:7.5px;text-align:right;margin-top:1px;}.street-note{border-top:1px solid #d9d9d9;border-bottom:1px solid #d9d9d9;margin-top:4px;padding:3px 0;text-align:center;font-size:7.5px;color:#333;}.foot-note{margin-top:3px;font-size:6.5px;line-height:1.2;font-weight:bold;}</style></head><body><div class='permit-page'><table class='main-table'><tr><td class='left-panel'><div class='inspection-container'><table class='inspection-table'><colgroup><col style='width:62%'><col style='width:19%'><col style='width:19%'></colgroup><tr><th colspan='3' class='inspection-title'>INSPECTION RECORD</th></tr><tr><th>INSPECTION</th><th>BY</th><th>DATE</th></tr>${inspRowsHtml}<tr><td colspan='3' class='inspection-remarks'>Remarks :<span class='remarks-value'>\${InspectionRemark}</span></td></tr></table></div><div class='approvals-container'><div class='approvals-title'>FINAL APPROVALS</div><table class='approvals-table'>${approvalRowsHtml}</table></div></td><td class='right-panel'><div class='right-top'><div class='header-section'>${sealUrl ? `<div class='header-logo'><img src='${escapeHtml(sealUrl)}' alt='Town Seal'></div>` : ""}<div class='dept-section'><div class='dept-title'>${escapeHtml(deptTitle)}</div>${deptSubHtml}</div></div><div class='permit-title'>${escapeHtml(rawTitle)}</div><div class='info-section'><div class='info-row'><div class='info-label'>Is issued to:</div><div style='flex:1;'><div class='info-value'>\${AppName}</div></div><div class='info-label' style='margin-left:6px;'>Telephone:</div><div style='flex:1;'><div class='info-value'>\${AppPhone}</div></div></div><div class='info-row'><div class='info-label'>to</div><div style='flex:1;'><div class='info-value'>\${${workDescToken}}</div><div class='info-note'>(build, alter, demolish)</div></div></div><div class='info-row'><div class='info-label'>at:</div><div class='info-value' style='border:0;'>\${SiteAddress}${unitSuffix}</div></div><div class='flex-row'><div class='field'><span class='label'>HomeOwner:</span><span class='value'>\${OwnerName}</span></div><div class='field'><span class='label'>HomeOwner Telephone:</span><span class='value'>\${OwnerPhone}</span></div></div><div class='flex-row'><div class='field'><span class='label'>Zoning :</span><span class='value'>\${SiteZone}</span></div><div class='field'><span class='label'>MapBlockLot :</span><span class='value'>\${SiteMBL}</span></div></div><div class='flex-row'><div class='field'><span class='label'>Use Group:</span><span class='value'>\${${useToken}}</span></div><div class='field'><span class='label'>Construction Type :</span><span class='value'>\${${constToken}}</span></div></div><div class='flex-row'><div class='field'><span class='label'>Construction cost ($) :</span><span class='value'>\${${costToken}}</span></div></div>${contractorBlockHtml}${buildingSizeHtml}<div class='remarks-section'><span class='label'>Remarks :</span><span class='remarks-value'>\${GeneralRemark}</span>${meta.guarantyNotice ? `<div class='remarks-text'>${escapeHtml(meta.guarantyNotice)}</div>` : ""}</div></div></div><div class='right-bottom'><table class='bottom-columns'><tr><td>${leftClauses}</td><td>${rightClauses}</td></tr><tr><td><div class='permit-details'><div class='permit-detail'>Permit No.: <span class='red-value'>\${GENERATED_APPLICATION_NUMBER}</span></div><div class='permit-detail'>Fee($): <span class='red-value'>\${TOTAL_FEES_PAID}</span></div></div></td><td><div class='permit-details'><div class='permit-detail'>Date Issued : <span class='red-value'>\${PermitIssueDate}</span></div><div class='signature-area'><div class='signature-img'>\${PermitIssuer_imagePath}</div><div class='signature-name'>\${PermitIssuer}</div></div></div></td></tr></table><div class='street-note'>${escapeHtml(meta.streetPostNote || "POST THIS CARD SO IT IS VISIBLE FROM THE STREET")}</div>${meta.bottomNote ? `<div class='foot-note'>${escapeHtml(meta.bottomNote)}</div>` : ""}</div></td></tr></table></div></body></html>`;
+}
+
+function buildPembrokeBuildingPermitHtml({ meta, deptLines, sealUrl, permitLabel, inspectionItemsField, costToken, workDescToken, hasContractorPicker }) {
+    const deptHtml = deptLines.map((l, i) => `<div style='${i === 0 ? "font-weight:bold;font-size:12px;" : "font-size:9.5px;"}'>${escapeHtml(l)}</div>`).join("");
+    const inspSubcat = escapeHtml(meta.inspectionHeading || "Building");
+    const conNameExpr = hasContractorPicker ? "${BusName} ${CLICENSESELECTION_CONTACT_NAME} ${ConName}" : "${BusName} ${ConName}";
+    const conLicExpr = "${BusLicNum} ${ConLicNum}";
+    const normalNotes = (meta.noticeParagraphs?.normal || [
+        "This permit shall be deemed abandoned and invalid unless the work authorized by this permit is commenced within six months after issuance.",
+        "The Building Inspector may grant one or more extensions not to exceed six months each upon written request.",
+        "All work authorized by this permit shall conform to the approved application, the State Building Code, and approved construction documents.",
+        "Address numbers must be on the house/building at the time of inspections and must be visible from the street.",
+        "Please note that electrical and plumbing/gas permits must be obtained separately from Building permits.",
+    ]).map((p) => `<p class='clause'>${escapeHtml(p)}</p>`).join("");
+    const boldNotes = (meta.noticeParagraphs?.bold || [
+        "Permit shall be posted and protected for duration of project.",
+        "Building plans shall be available on site at all times.",
+        "All requests for inspections shall be made a minimum of 24 hours in advance.",
+    ]).map((p) => `<div class='bold-note'>${escapeHtml(p)}</div>`).join("");
+    const inspLineHtml = meta.noticeParagraphs?.inspectionLine
+        ? `<div class='insp-line'>${escapeHtml(meta.noticeParagraphs.inspectionLine)}</div>`
+        : "";
+
+    return `<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><style>*{box-sizing:border-box;}@page{size:letter portrait;margin:7mm;}html,body{margin:0;padding:0;font-family:Arial,Helvetica,sans-serif;font-size:9.5px;line-height:1.25;color:#111;}.permit{width:100%;border:1px solid #222;padding:8px;}.layout{width:100%;border-collapse:collapse;table-layout:fixed;}.left-col{width:66%;vertical-align:top;padding-right:8px;}.right-col{width:34%;vertical-align:top;border:1px solid #222;padding:6px 8px;}.header-wrap{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:8px;}.seal{width:72px;height:72px;object-fit:contain;}.top-band{width:100%;border-collapse:collapse;margin-bottom:8px;}.top-band td{vertical-align:top;padding:2px 4px;}.summary-box{width:46%;font-size:9px;}.summary-box div{margin-bottom:3px;}.summary-val{color:#a00000;font-style:italic;border-bottom:1px solid #222;display:inline-block;min-width:90px;}.title-box{width:54%;text-align:center;font-size:19px;font-weight:bold;vertical-align:middle!important;}.fields-tbl{width:100%;border-collapse:collapse;margin-bottom:8px;}.fields-tbl td{padding:4px 3px;vertical-align:bottom;}.lbl{font-weight:normal;white-space:nowrap;}.val{border-bottom:1px solid #222;color:#a00000;font-style:italic;padding:2px 4px;}.sig-wrap{text-align:right;margin-top:10px;}.sig-img{height:34px;display:flex;justify-content:flex-end;align-items:center;}.sig-img img{max-height:34px;max-width:150px;object-fit:contain;}.sig-name{font-size:9px;color:#a00000;font-style:italic;}.sig-lbl{font-weight:bold;font-size:9px;border-top:1px solid #222;display:inline-block;padding-top:2px;margin-top:2px;}.insp-title{font-size:12px;font-weight:bold;text-align:center;margin-bottom:4px;}.insp-sub{font-size:10px;font-weight:bold;text-align:center;margin-bottom:6px;}.insp-items{color:#a00000;font-style:italic;line-height:1.5;overflow-wrap:anywhere;}.notices{border-top:1px solid #222;margin-top:8px;padding-top:6px;}.clause{margin:0 0 4px;font-size:8.5px;line-height:1.3;}.bold-note{text-align:center;font-weight:bold;font-size:9.5px;margin-top:4px;}.insp-line{text-align:center;font-weight:bold;font-size:11px;margin-top:6px;}</style></head><body><main class='permit'><table class='layout'><tr><td class='left-col'><div class='header-wrap'>${sealUrl ? `<img class='seal' src='${escapeHtml(sealUrl)}' alt='Town Seal'>` : ""}<div>${deptHtml}</div></div><table class='top-band'><tr><td class='summary-box'><div><b>Permit Number</b> <span class='summary-val'>\${GENERATED_APPLICATION_NUMBER}</span></div><div>Fee Paid <span class='summary-val'>\${TOTAL_FEES_PAID}</span></div><div>Construction Cost <span class='summary-val'>\${${costToken}}</span></div></td><td class='title-box'>${escapeHtml((meta.permitTitle || `${permitLabel} PERMIT`).toUpperCase())}</td></tr></table><table class='fields-tbl'><tr><td class='lbl' style='width:20%;'>This Certifies that</td><td class='val' style='width:34%;'>\${AppName}</td><td class='lbl' style='width:20%;'>Expiration Date</td><td class='val' style='width:26%;'>\${ExpiresOn}</td></tr><tr><td class='lbl'>has permission to erect on</td><td class='val'>\${SiteAddress}</td><td class='lbl'>Map Block Lot</td><td class='val'>\${SiteMBL}</td></tr><tr><td class='lbl'>as follows</td><td class='val' colspan='3'>\${${workDescToken}}</td></tr><tr><td class='lbl'>Contractor Name</td><td class='val' colspan='3'>${conNameExpr}</td></tr><tr><td class='lbl'>Contractor License Number</td><td class='val'>${conLicExpr}</td><td class='lbl'>Issue Date</td><td class='val'>\${PermitIssueDate}</td></tr></table><div class='sig-wrap'><div class='sig-img'>\${PermitIssuer_imagePath}</div><div class='sig-name'>\${PermitIssuer}</div><div class='sig-lbl'>${escapeHtml(meta.signatureLabel || "Code Enforcement Officers Signature")}</div></div></td><td class='right-col'><div class='insp-title'>Required Inspections</div><div class='insp-sub'>${inspSubcat}</div><div class='insp-items'>\${${inspectionItemsField}}</div></td></tr></table><div class='notices'>${normalNotes}${boldNotes}${inspLineHtml}</div></main></body></html>`;
+}
+
 /**
- * Generate clean standalone MigrationHTMLTemplate styled after CommercialPlumbing.json,
- * populated dynamically from scraped #PrintForm metadata (when a Permit Issued record exists)
- * and mapped to actual workflow form field tokens (${...}).
+ * Generate clean standalone MigrationHTMLTemplate matched to the scraped #PrintForm layout
+ * for each town (Sandwich, Millville, Pembroke Building, Pembroke Mechanical/Plumbing, etc.),
+ * mapped to actual workflow form field tokens (${...}).
  */
-function buildPermitPrintTemplateHtml({ issueData, permitLabel, town, department, inspectionItemsField, formFieldNames }) {
+function buildPermitPrintTemplateHtml({ issueData, permitLabel, town, department, inspectionItemsField, formFieldNames, townMeta = null }) {
     const rawHtml = String(issueData?.printHtml || "").trim();
     const isAlreadyCleanTokenizedTemplate =
         Boolean(rawHtml) &&
-        !/<form[^>]+id=["']IssuePermit["']/i.test(rawHtml) &&
+        !/<form[^>]+id=["'](?:IssuePermit|ResidentialIssuePermit|BuildingIssuePermit|IssuePermitform1)["']/i.test(rawHtml) &&
         !/\bcol-md-\d/i.test(rawHtml) &&
         /\$\{[A-Za-z0-9_]+\}/.test(rawHtml);
     if (isAlreadyCleanTokenizedTemplate) {
@@ -3144,24 +3325,68 @@ function buildPermitPrintTemplateHtml({ issueData, permitLabel, town, department
     }
 
     const meta = issueData?.printTemplateMeta || {};
-    const deptLines =
+    const effectiveSealUrl = meta.sealUrl || townMeta?.sealUrl || "";
+    const effectiveDeptLines =
         Array.isArray(meta.departmentLines) && meta.departmentLines.length > 0
-            ? meta.departmentLines.map(escapeHtml).join("<br>")
-            : `${escapeHtml(town)} ${escapeHtml(department)} Department`;
-
-    const sealCellHtml = meta.sealUrl
-        ? `<td class='seal-cell'><img class='seal' src='${escapeHtml(meta.sealUrl)}' alt='Town of ${escapeHtml(town)} Seal'></td>`
-        : "";
-
-    const rawSubcat = meta.inspectionHeading || permitLabel.replace(/^(commercial|residential)\s+/i, "").trim();
-    const inspectionSubcat = escapeHtml((rawSubcat || permitLabel).toUpperCase());
+            ? meta.departmentLines
+            : Array.isArray(townMeta?.departmentLines) && townMeta.departmentLines.length > 0
+                ? townMeta.departmentLines
+                : [`${town} ${department} Department`];
 
     const costToken = pickFieldToken(formFieldNames, ["EstimatedCost", "ConstructionCost", "TotalCost"], "EstimatedCost");
     const workTypeToken = pickFieldToken(formFieldNames, ["TypeOfWork", "Construction", "WorkType"], "TypeOfWork");
     const workDescToken = pickFieldToken(formFieldNames, ["BriefDescription", "WorkDescription", "ProjectDescription"], "BriefDescription");
     const occToken = pickFieldToken(formFieldNames, ["TypeOfOccupancy", "OccupancyType", "Occupancy"], "TypeOfOccupancy");
-    const hasOccupancyRow = meta.hasTypeOfOccupancy !== false || (formFieldNames && formFieldNames.has(occToken));
     const hasContractorPicker = Boolean(formFieldNames && formFieldNames.has("CLicenseSelection"));
+
+    if (meta.layoutKind === "sandwich_grid") {
+        return buildSandwichGridPermitHtml({
+            meta,
+            deptLines: effectiveDeptLines,
+            sealUrl: effectiveSealUrl,
+            permitLabel,
+            town,
+            costToken,
+            workDescToken,
+            hasContractorPicker,
+            formFieldNames,
+        });
+    }
+    if (meta.layoutKind === "millville_residential") {
+        return buildMillvilleGridPermitHtml({
+            meta,
+            deptLines: effectiveDeptLines,
+            sealUrl: effectiveSealUrl,
+            permitLabel,
+            town,
+            costToken,
+            workDescToken,
+            formFieldNames,
+        });
+    }
+    if (meta.layoutKind === "pembroke_building") {
+        return buildPembrokeBuildingPermitHtml({
+            meta,
+            deptLines: effectiveDeptLines,
+            sealUrl: effectiveSealUrl,
+            permitLabel,
+            inspectionItemsField,
+            costToken,
+            workDescToken,
+            hasContractorPicker,
+        });
+    }
+
+    const deptLines = effectiveDeptLines.map(escapeHtml).join("<br>");
+    const sealCellHtml = effectiveSealUrl
+        ? `<td class='seal-cell'><img class='seal' src='${escapeHtml(effectiveSealUrl)}' alt='Town of ${escapeHtml(town)} Seal'></td>`
+        : "";
+
+    const rawSubcat = meta.inspectionHeading || permitLabel.replace(/\bpermit$/i, "").replace(/^(commercial|residential)\s+/i, "").trim() || department;
+    const inspectionSubcat = escapeHtml((rawSubcat || permitLabel).toUpperCase());
+    const normalizedPermitTitle = /\bpermit$/i.test(permitLabel) ? permitLabel.toUpperCase() : `${permitLabel.toUpperCase()} PERMIT`;
+
+    const hasOccupancyRow = meta.hasTypeOfOccupancy !== false || (formFieldNames && formFieldNames.has(occToken));
 
     const contractorNameSpans = hasContractorPicker
         ? "<span>${BusName}</span><span>${CLICENSESELECTION_CONTACT_NAME}</span><span>${ConName}</span>"
@@ -3188,7 +3413,7 @@ function buildPermitPrintTemplateHtml({ issueData, permitLabel, town, department
         ? meta.paymentHeaders.slice(0, 4).map(escapeHtml)
         : ["Date Paid", "Amount Paid", "Receipt No.", "Pay Type"];
 
-    return `<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><style>*{box-sizing:border-box;}@page{size:letter portrait;margin:7mm;}html,body{margin:0;padding:0;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:9px;line-height:1.2;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact;}body{padding:0;}.permit{width:100%;margin:0 auto;}.header{width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;}.header td{border:0;vertical-align:top;padding:2px;}.seal-cell{width:78px;text-align:center;}.seal{width:68px;height:68px;object-fit:contain;}.department{font-size:10px;line-height:1.5;font-weight:bold;padding-left:4px!important;}.inspection{width:32%;border:1px solid #222!important;padding:5px 8px!important;}.inspection h2{font-size:12px;text-align:center;margin:2px 0 7px;}.inspection .subcat{font-weight:bold;text-align:center;margin:2px 0 4px;}.inspection .items{font-style:italic;color:#a00000;line-height:1.5;overflow-wrap:anywhere;}.title{font-weight:bold;font-size:19px;text-align:center;margin:3px 0 7px;}.details{width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:7px;}.details td{padding:3px 4px;vertical-align:bottom;}.details .label{width:16%;white-space:nowrap;}.details .value{width:34%;border-bottom:1px solid #222;color:#a00000;font-style:italic;overflow-wrap:anywhere;word-break:normal;}.details .wide-value{width:84%;}.owners{width:100%;table-layout:fixed;border-collapse:collapse;margin:4px 0 7px;}.owners th,.owners td{padding:3px 4px;text-align:left;overflow-wrap:anywhere;}.owners th{border-bottom:1px solid #222;font-weight:normal;}.owners td{color:#a00000;font-style:italic;}.contractors{width:100%;table-layout:fixed;border-collapse:collapse;margin:5px 0 8px;font-size:8px;}.contractors th,.contractors td{border:1px solid #222;padding:3px 4px;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word;overflow:hidden;}.contractors th{text-align:left;font-weight:bold;}.contractors td{color:#a00000;font-style:italic;}.contractors .company{width:20%;}.contractors .address{width:20%;}.contractors .phone{width:10%;}.contractors .email{width:19%;}.contractors .lictype{width:12%;}.contractors .licno{width:8%;}.contractors .expiry{width:11%;}.flow span{display:block;overflow-wrap:anywhere;}.declaration{margin:7px 0 0;padding:5px 2px 6px;border-bottom:1px solid #222;line-height:1.35;}.conditions{min-height:20px;padding:5px 2px;border-bottom:1px solid #222;color:#a00000;font-style:italic;overflow-wrap:anywhere;}.notice{text-align:center;font-weight:bold;margin:8px 0 6px;}.footer{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:3px;}.footer td{padding:3px;vertical-align:bottom;}.footer>tbody>tr>td:last-child{padding-right:0;}.signature{width:34%;}.signature-image{height:28px;max-width:95%;overflow:hidden;display:block;margin:0 auto 2px;text-align:center;}.signature-image img{max-height:28px;max-width:100%;width:auto;height:auto;object-fit:contain;display:inline-block;}.signature-line{border-bottom:1px solid #222;height:22px;text-align:center;color:#a00000;font-style:italic;overflow-wrap:anywhere;}.signature-label{text-align:center;font-size:8px;}.issue-date{margin-top:5px;}.payments{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8px;}.payments th,.payments td{border:1px solid #222;padding:3px 4px;text-align:center;overflow-wrap:break-word;word-break:normal;}.payments .c-date{width:34%;}.payments .c-amt{width:20%;}.payments .c-rcpt{width:24%;}.payments .c-type{width:22%;}.payments th{font-weight:bold;}.payments td{color:#a00000;font-style:italic;}.keep{page-break-inside:avoid;break-inside:avoid;}</style></head><body><main class='permit'><table class='header'><tr>${sealCellHtml}<td class='department'>${deptLines}</td><td class='inspection'><h2>Required Inspections</h2><div class='subcat'>${inspectionSubcat}</div><div class='items'>\${${inspectionItemsField}}</div></td></tr></table><div class='title'>${escapeHtml(permitLabel.toUpperCase())} PERMIT</div><table class='details'><tr><td class='label'>Permit No.</td><td class='value'>\${GENERATED_APPLICATION_NUMBER}</td><td class='label'>Construction Cost</td><td class='value'>\${${costToken}}</td></tr><tr><td class='label'>Building Location</td><td class='value wide-value' colspan='3'>\${SiteAddress}</td></tr><tr><td class='label'>Map Block Lot</td><td class='value'>\${SiteMBL}</td><td class='label'>Expiration Date</td><td class='value'>\${ExpiresOn}</td></tr><tr><td class='label'>Applicant Name</td><td class='value'>\${AppName}</td>${occupancyCells}</tr><tr><td class='label'>Type of Work</td><td class='value' colspan='3'>\${${workTypeToken}}</td></tr><tr><td class='label'>Work Description</td><td class='value' colspan='3'>\${${workDescToken}}</td></tr>${plumbingRows}</table><table class='owners'><tr><th>Owner Name</th><th>Address</th><th>Phone No.</th></tr><tr><td>\${OwnerName}</td><td>\${OwnerAddress}, \${OwnerCity}, \${OwnerState} \${OwnerZip}</td><td>\${OwnerPhone}</td></tr></table><table class='contractors'><thead><tr><th class='company'>Contractor / Company Name</th><th class='address'>Address</th><th class='phone'>Phone No.</th><th class='email'>Email</th><th class='lictype'>Lic. Type</th><th class='licno'>Lic. No.</th><th class='expiry'>Lic. Exp.</th></tr></thead><tbody><tr><td class='flow'>${contractorNameSpans}</td><td class='flow'><span>\${ConAddress}</span><span>\${ConCity}, \${ConState} \${ConZip}</span></td><td>\${ConPhone}</td><td>\${ConEmail}</td><td class='flow'><span>\${BusLicType}</span><span>\${ConLicType}</span></td><td class='flow'><span>\${BusLicNum}</span><span>\${ConLicNum}</span></td><td class='flow'><span>\${BusLicExpDate}</span><span>\${ConLicExpDate}</span></td></tr></tbody></table><div class='declaration'>${declarationText}</div><div class='conditions'>&nbsp;</div><div class='notice'>${noticeText}</div><table class='footer'><tr><td class='signature'><div class='signature-image'>\${PermitIssuer_imagePath}</div><div class='signature-line'>\${PermitIssuer}</div><div class='signature-label'>${signatureLabel}</div><div class='issue-date'>Date Issued: <span style='color:#a00000;font-style:italic'>\${PermitIssueDate}</span></div></td><td><table class='payments'><tr><th class='c-date'>${payHeaders[0]}</th><th class='c-amt'>${payHeaders[1]}</th><th class='c-rcpt'>${payHeaders[2]}</th><th class='c-type'>${payHeaders[3]}</th></tr><tr><td>\${PAID_DATE}</td><td>\${TOTAL_FEES_PAID}</td><td>\${RECEIPT_NUMBER}</td><td></td></tr></table></td></tr></table></main></body></html>`;
+    return `<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><style>*{box-sizing:border-box;}@page{size:letter portrait;margin:7mm;}html,body{margin:0;padding:0;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:9px;line-height:1.2;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact;}body{padding:0;}.permit{width:100%;margin:0 auto;}.header{width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;}.header td{border:0;vertical-align:top;padding:2px;}.seal-cell{width:78px;text-align:center;}.seal{width:68px;height:68px;object-fit:contain;}.department{font-size:10px;line-height:1.5;font-weight:bold;padding-left:4px!important;}.inspection{width:32%;border:1px solid #222!important;padding:5px 8px!important;}.inspection h2{font-size:12px;text-align:center;margin:2px 0 7px;}.inspection .subcat{font-weight:bold;text-align:center;margin:2px 0 4px;}.inspection .items{font-style:italic;color:#a00000;line-height:1.5;overflow-wrap:anywhere;}.title{font-weight:bold;font-size:19px;text-align:center;margin:3px 0 7px;}.details{width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:7px;}.details td{padding:3px 4px;vertical-align:bottom;}.details .label{width:16%;white-space:nowrap;}.details .value{width:34%;border-bottom:1px solid #222;color:#a00000;font-style:italic;overflow-wrap:anywhere;word-break:normal;}.details .wide-value{width:84%;}.owners{width:100%;table-layout:fixed;border-collapse:collapse;margin:4px 0 7px;}.owners th,.owners td{padding:3px 4px;text-align:left;overflow-wrap:anywhere;}.owners th{border-bottom:1px solid #222;font-weight:normal;}.owners td{color:#a00000;font-style:italic;}.contractors{width:100%;table-layout:fixed;border-collapse:collapse;margin:5px 0 8px;font-size:8px;}.contractors th,.contractors td{border:1px solid #222;padding:3px 4px;vertical-align:top;overflow-wrap:anywhere;word-wrap:break-word;word-break:break-word;overflow:hidden;}.contractors th{text-align:left;font-weight:bold;}.contractors td{color:#a00000;font-style:italic;}.contractors .company{width:20%;}.contractors .address{width:20%;}.contractors .phone{width:10%;}.contractors .email{width:19%;}.contractors .lictype{width:12%;}.contractors .licno{width:8%;}.contractors .expiry{width:11%;}.flow span{display:block;overflow-wrap:anywhere;}.declaration{margin:7px 0 0;padding:5px 2px 6px;border-bottom:1px solid #222;line-height:1.35;}.conditions{min-height:20px;padding:5px 2px;border-bottom:1px solid #222;color:#a00000;font-style:italic;overflow-wrap:anywhere;}.notice{text-align:center;font-weight:bold;margin:8px 0 6px;}.footer{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:3px;}.footer td{padding:3px;vertical-align:bottom;}.footer>tbody>tr>td:last-child{padding-right:0;}.signature{width:34%;}.signature-image{height:28px;max-width:95%;overflow:hidden;display:block;margin:0 auto 2px;text-align:center;}.signature-image img{max-height:28px;max-width:100%;width:auto;height:auto;object-fit:contain;display:inline-block;}.signature-line{border-bottom:1px solid #222;height:22px;text-align:center;color:#a00000;font-style:italic;overflow-wrap:anywhere;}.signature-label{text-align:center;font-size:8px;}.issue-date{margin-top:5px;}.payments{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8px;}.payments th,.payments td{border:1px solid #222;padding:3px 4px;text-align:center;overflow-wrap:break-word;word-break:normal;}.payments .c-date{width:34%;}.payments .c-amt{width:20%;}.payments .c-rcpt{width:24%;}.payments .c-type{width:22%;}.payments th{font-weight:bold;}.payments td{color:#a00000;font-style:italic;}.keep{page-break-inside:avoid;break-inside:avoid;}</style></head><body><main class='permit'><table class='header'><tr>${sealCellHtml}<td class='department'>${deptLines}</td><td class='inspection'><h2>Required Inspections</h2><div class='subcat'>${inspectionSubcat}</div><div class='items'>\${${inspectionItemsField}}</div></td></tr></table><div class='title'>${escapeHtml(normalizedPermitTitle)}</div><table class='details'><tr><td class='label'>Permit No.</td><td class='value'>\${GENERATED_APPLICATION_NUMBER}</td><td class='label'>Construction Cost</td><td class='value'>\${${costToken}}</td></tr><tr><td class='label'>Building Location</td><td class='value wide-value' colspan='3'>\${SiteAddress}</td></tr><tr><td class='label'>Map Block Lot</td><td class='value'>\${SiteMBL}</td><td class='label'>Expiration Date</td><td class='value'>\${ExpiresOn}</td></tr><tr><td class='label'>Applicant Name</td><td class='value'>\${AppName}</td>${occupancyCells}</tr><tr><td class='label'>Type of Work</td><td class='value' colspan='3'>\${${workTypeToken}}</td></tr><tr><td class='label'>Work Description</td><td class='value' colspan='3'>\${${workDescToken}}</td></tr>${plumbingRows}</table><table class='owners'><tr><th>Owner Name</th><th>Address</th><th>Phone No.</th></tr><tr><td>\${OwnerName}</td><td>\${OwnerAddress}, \${OwnerCity}, \${OwnerState} \${OwnerZip}</td><td>\${OwnerPhone}</td></tr></table><table class='contractors'><thead><tr><th class='company'>Contractor / Company Name</th><th class='address'>Address</th><th class='phone'>Phone No.</th><th class='email'>Email</th><th class='lictype'>Lic. Type</th><th class='licno'>Lic. No.</th><th class='expiry'>Lic. Exp.</th></tr></thead><tbody><tr><td class='flow'>${contractorNameSpans}</td><td class='flow'><span>\${ConAddress}</span><span>\${ConCity}, \${ConState} \${ConZip}</span></td><td>\${ConPhone}</td><td>\${ConEmail}</td><td class='flow'><span>\${BusLicType}</span><span>\${ConLicType}</span></td><td class='flow'><span>\${BusLicNum}</span><span>\${ConLicNum}</span></td><td class='flow'><span>\${BusLicExpDate}</span><span>\${ConLicExpDate}</span></td></tr></tbody></table><div class='declaration'>${declarationText}</div><div class='conditions'>&nbsp;</div><div class='notice'>${noticeText}</div><table class='footer'><tr><td class='signature'><div class='signature-image'>\${PermitIssuer_imagePath}</div><div class='signature-line'>\${PermitIssuer}</div><div class='signature-label'>${signatureLabel}</div><div class='issue-date'>Date Issued: <span style='color:#a00000;font-style:italic'>\${PermitIssueDate}</span></div></td><td><table class='payments'><tr><th class='c-date'>${payHeaders[0]}</th><th class='c-amt'>${payHeaders[1]}</th><th class='c-rcpt'>${payHeaders[2]}</th><th class='c-type'>${payHeaders[3]}</th></tr><tr><td>\${PAID_DATE}</td><td>\${TOTAL_FEES_PAID}</td><td>\${RECEIPT_NUMBER}</td><td></td></tr></table></td></tr></table></main></body></html>`;
 }
 
 /** Build Assign Inspector, Issue Permit, Generate Application Number, Print Template, and Permit Issued Email. */
@@ -3213,6 +3438,7 @@ function buildIssuePermitActivities(issueData, permitLabel, town, department, fo
         department,
         inspectionItemsField,
         formFieldNames,
+        townMeta: opts.townMeta || null,
     });
 
     const activities = [
@@ -3996,7 +4222,22 @@ function buildIssueCOActivities(issueCOData, town, department, footerName, endAc
         }
     }
 
-    const coHtml = `<div style='font-family:Arial,Helvetica,sans-serif;border:1px solid #000;padding:12px;'><h3>Town of ${town} - ${department} Department</h3><h2>Certificate of Occupancy</h2><p><b>Cert #:</b> \${CONumber} | <b>Permit #:</b> \${GENERATED_APPLICATION_NUMBER}</p><p><b>Address:</b> \${SiteAddress} | <b>Business:</b> \${BusinessName}</p><p><b>Use Group:</b> \${groupClassification} | <b>Const Type:</b> \${constType}</p><p><b>Issued:</b> \${IssueCoDate} | <b>Issuer:</b> \${COIssuer}</p><p><b>Conditions:</b> \${ConditionalStatements}</p></div>`;
+    const fbSealUrl = fallbackPrintMeta?.sealUrl || fallbackPrintMeta?.logoUrl || "";
+    const fbDeptLines = Array.isArray(fallbackPrintMeta?.departmentLines) && fallbackPrintMeta.departmentLines.length
+        ? fallbackPrintMeta.departmentLines
+        : [`Town of ${town}`, `${department} Department`];
+    const fbLogoBlock = fbSealUrl ? `<div style='width:95px;'><img src='${escapeHtml(fbSealUrl)}' style='width:75px;height:75px;object-fit:contain;display:block;margin:0 auto;'/></div>` : "";
+    const fbDeptHtml = fbDeptLines.map((l, i) => `<div style='font-weight:bold;color:#444;${i === 0 ? "font-size:13px;" : "font-size:9.5px;"}'>${escapeHtml(l)}</div>`).join("");
+    const coHtml =
+        `<html><head><style>*{box-sizing:border-box;}@page{size:A4 portrait;margin:5mm;}body{margin:0;padding:8px;font-family:Arial,Helvetica,sans-serif;font-size:10px;color:#000;}.main-wrapper{border:1px solid #000;padding:12px;}.header{display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:10px;text-align:center;}.title{text-align:center;font-size:16px;font-weight:bold;margin:8px 0;}.grid{width:100%;border-collapse:collapse;margin:6px 0;}.grid td,.occ td,.occ th{padding:4px 6px;vertical-align:top;}.occ{width:100%;border-collapse:collapse;margin:6px 0;}.occ th,.occ td{border:1px solid #777;}.occ th{background:#f2f2f2;}.val{color:#993333;font-style:italic;font-weight:bold;}.sig{margin-top:14px;display:flex;justify-content:space-between;align-items:flex-end;}</style></head>` +
+        `<body><div class='main-wrapper'><div class='header'>${fbLogoBlock}<div>${fbDeptHtml}</div></div><div class='title'>Certificate of Use and Occupancy</div>` +
+        `<table class='grid'><tr><td><b>Certificate No.:</b> <span class='val'>\${CONumber}</span></td><td><b>Permit No.:</b> <span class='val'>\${GENERATED_APPLICATION_NUMBER}</span></td><td><b>Business:</b> <span class='val'>\${BusinessName}</span></td></tr>` +
+        `<tr><td colspan='2'><b>Address:</b> <span class='val'>\${SiteAddress}</span></td><td><b>Parcel #:</b> <span class='val'>\${SiteMBL}</span></td></tr>` +
+        `<tr><td><b>Use Group:</b> <span class='val'>\${groupClassification}</span></td><td><b>Const. Type:</b> <span class='val'>\${constType}</span></td><td><b>Expiry Date:</b> <span class='val'>\${expiryDate}</span></td></tr></table>` +
+        `<table class='occ'><tr><th>Story</th><th>Capacity</th><th>Story</th><th>Capacity</th></tr><tr><td class='val'>\${story}</td><td class='val'>\${Capacity}</td><td class='val'>\${story1}</td><td class='val'>\${Capacity1}</td></tr><tr><td class='val'>\${story2}</td><td class='val'>\${Capacity2}</td><td class='val'>\${story3}</td><td class='val'>\${Capacity3}</td></tr><tr><td class='val'>\${story4}</td><td class='val'>\${Capacity4}</td><td class='val'>\${story5}</td><td class='val'>\${Capacity5}</td></tr></table>` +
+        `<p><b>Automatic Sprinkler System:</b> <span class='val'>\${AutomaticSprinklerSystem}</span> | <b>NFPA:</b> <span class='val'>\${NFPA}</span></p>` +
+        `<p><b>Conditions:</b> <span class='val'>\${ConditionalStatements}</span></p>` +
+        `<div class='sig'><div><b>Date Issued:</b> <span class='val'>\${IssueCoDate}</span></div><div style='text-align:center;'><div>\${COIssuer_imagePath}</div><div class='val'>\${COIssuer}</div></div></div></div></body></html>`;
 
     return [
         {
@@ -4225,7 +4466,7 @@ function buildBackOfficePlan(backOffice, opts = {}) {
             inspStart,
             !deniedAdded,
             opts.formFieldNames,
-            { includeAmendment: useAmendment }
+            { includeAmendment: useAmendment, townMeta: backOffice.townMeta || null }
         );
         activities.push(...issueActs);
         if (useAmendment) {
@@ -4249,7 +4490,7 @@ function buildBackOfficePlan(backOffice, opts = {}) {
                 department,
                 footerName,
                 terminalName,
-                backOffice.issuePermit?.printTemplateMeta || null,
+                backOffice.townMeta || backOffice.issuePermit?.printTemplateMeta || null,
                 opts.formFieldNames
             )
         );
@@ -4450,9 +4691,10 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
         // Filter by user-selected Appl. Status (defaults to "Permit Issued"); if 0 rows found, reset status filter to All ("") and pick other records.
         const requestedStatus = String(options.appStatus || "").trim();
         const skipStatusFilter = /^(all|any|select|--select--|__all__)$/i.test(requestedStatus);
+        let matchedStatusOpt = null;
         if (!skipStatusFilter) {
             const targetStatusName = requestedStatus || "Permit Issued";
-            const matchedStatusOpt = await statusSelect
+            matchedStatusOpt = await statusSelect
                 .evaluate((sel, target) => {
                     const opts = Array.from(sel?.options || []).filter((o) => (o.value || "").trim() !== "");
                     const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -4496,11 +4738,22 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
         await detailPage.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => { });
 
         const dismissAnyOpenModal = async () => {
-            const closeBtn = detailPage.locator('.modal.in button[data-dismiss="modal"], .modal.in .close, .modal.in button:has-text("OK"), .modal.in button:has-text("Close")').first();
+            const closeBtn = detailPage.locator('.modal.in button#Closemodal, .modal.in button.Closemodal, .modal.in button[data-dismiss="modal"], .modal.in .close, .modal.in button:has-text("OK"), .modal.in button:has-text("Close")').first();
             if (await closeBtn.isVisible().catch(() => false)) {
                 await closeBtn.click({ force: true }).catch(() => { });
-                await detailPage.waitForTimeout(250);
+                await detailPage.waitForTimeout(300);
             }
+            await detailPage.evaluate(() => {
+                document.querySelectorAll(".modal.in").forEach((m) => {
+                    try {
+                        if (window.jQuery) window.jQuery(m).modal("hide");
+                    } catch { }
+                    m.classList.remove("in");
+                    m.style.display = "none";
+                });
+                document.querySelectorAll(".modal-backdrop").forEach((b) => b.remove());
+                document.body.classList.remove("modal-open");
+            }).catch(() => { });
         };
 
         // 1. Scrape Sign-off Departments
@@ -4714,14 +4967,26 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
             await dismissAnyOpenModal();
         }
 
-        // 5. Scrape Issue Permit / Print Permit HTML & Inspectors
-        let issuePermit = null;
-        let issueInspectors = [];
-        const issueHeader = detailPage.locator("#Issue-Permit-title");
-        if ((await issueHeader.count()) > 0) {
-            await issueHeader.click().catch(() => { });
-            await detailPage.locator("#lidivIssuePermit #PrintForm, #issuepermit #PrintForm, #IssuePermit, #LockIssuePermit.in").first().waitFor({ state: "attached", timeout: 6000 }).catch(() => { });
-            await detailPage.waitForTimeout(500);
+        // 5. Scrape Issue Permit / Print Permit HTML & Inspectors (try additional rows if row 0 is locked)
+        const extractIssuePermitFromRow = async () => {
+            await detailPage
+                .locator('#lidivIssuePermit #PrintForm, #issuepermit #PrintForm, #Issue-Permit-title, [id*="Print-Permit" i][id*="title" i]')
+                .first()
+                .waitFor({ state: "attached", timeout: 5000 })
+                .catch(() => { });
+            let hasAlreadyPrint = (await detailPage.locator("#lidivIssuePermit #PrintForm, #issuepermit #PrintForm").count()) > 0;
+            const issueHeader = detailPage.locator('#Issue-Permit-title, [id*="Print-Permit" i][id*="title" i]').first();
+            const hasHeader = (await issueHeader.count()) > 0;
+            if (!hasAlreadyPrint && !hasHeader) return null;
+            if (!hasAlreadyPrint && hasHeader) {
+                await issueHeader.click({ force: true }).catch(() => { });
+                await detailPage
+                    .locator('#lidivIssuePermit #PrintForm, #issuepermit #PrintForm, #LockIssuePermit.in, #LockIssuePermit[style*="block"]')
+                    .first()
+                    .waitFor({ state: "attached", timeout: 6000 })
+                    .catch(() => { });
+                await detailPage.waitForTimeout(400);
+            }
             const issueExtracted = await detailPage.evaluate(() => {
                 const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
                 const isPlaceholder = (t) => !t || /^(?:-*select|select\s+(?:inspection|inspector|result|option))/i.test(t);
@@ -4733,13 +4998,41 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                     clone.querySelectorAll("script, button, .print-button-container, #watermark").forEach((n) => n.remove());
                     printHtml = clone.innerHTML.trim();
 
-                    const sealEl = printRoot.querySelector("#town_seal, #LogoImg img");
+                    const formEl = printRoot.querySelector("form");
+                    const formId = clean(formEl?.id);
+                    let layoutKind = "standard_issue";
+                    if (formId === "ResidentialIssuePermit" || (printRoot.querySelector("#InspectionRecord") && printRoot.querySelector("#cert-header"))) {
+                        layoutKind = "millville_residential";
+                    } else if (formId === "BuildingIssuePermit" || (printRoot.querySelector("#LeftSectionDiv") && printRoot.querySelector("#RightSectionDiv"))) {
+                        layoutKind = "pembroke_building";
+                    } else if (formId === "IssuePermitform1" || (printRoot.querySelector("#AppDetails") && printRoot.querySelector("#permitinfo"))) {
+                        layoutKind = "sandwich_grid";
+                    }
+
+                    const sealEl = printRoot.querySelector('#town_seal, #LogoImg img, .header-logo img, img[src*="town_seal"], img[src*="logos/"]');
                     const rawSealAttr = sealEl?.getAttribute("src") || "";
                     const sealUrl = rawSealAttr && sealEl?.src && /^https?:/i.test(sealEl.src) ? sealEl.src : "";
 
-                    const departmentLines = Array.from(printRoot.querySelectorAll("#AddressDiv > div"))
+                    let departmentLines = Array.from(printRoot.querySelectorAll("#AddressDiv > div"))
                         .map((d) => clean(d.textContent))
                         .filter(Boolean);
+                    if (departmentLines.length === 0) {
+                        departmentLines = Array.from(printRoot.querySelectorAll("#LogoDetails .col-md-8 div, .dept-address"))
+                            .map((d) => clean(d.textContent))
+                            .filter(Boolean);
+                    }
+
+                    const permitTitle = clean(printRoot.querySelector("#permit_type, #fileName")?.textContent);
+                    const stateName = clean(printRoot.querySelector("#state_name")?.textContent);
+                    const townBannerName = clean(printRoot.querySelector("#town_name")?.textContent);
+
+                    let inspectionHeading = clean(printRoot.querySelector("#inspectionRequiredName")?.textContent);
+                    if (!inspectionHeading) {
+                        const rightHeads = Array.from(printRoot.querySelectorAll("#RightSectionDiv .InspectionRequiredHeading"))
+                            .map((h) => clean(h.textContent))
+                            .filter((t) => t && !/^required inspections$/i.test(t));
+                        inspectionHeading = rightHeads[0] || "";
+                    }
 
                     const occEl = printRoot.querySelector("#PermitTypeOfOccup");
                     const hasTypeOfOccupancy = Boolean(occEl && !occEl.closest(".display-none"));
@@ -4757,16 +5050,21 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                     const sigLabel = allLabels.find((l) => /code enforcement.*signature|inspector.*signature/i.test(l.textContent || ""));
 
                     const paymentHeaders = Array.from(
-                        printRoot.querySelectorAll("#FeeDetailsTable tr:first-child td, #FeeDetailsTable tr:first-child th")
+                        printRoot.querySelectorAll("#FeeDetailsTable tr:first-child td, #FeeDetailsTable tr:first-child th, #Feedata tr:first-child td, #Feedata tr:first-child th")
                     )
                         .map((c) => clean(c.textContent))
                         .filter(Boolean);
 
                     printTemplateMeta = {
                         hasPrintForm: true,
+                        formId,
+                        layoutKind,
                         sealUrl,
                         departmentLines,
-                        inspectionHeading: clean(printRoot.querySelector("#inspectionRequiredName")?.textContent),
+                        permitTitle,
+                        stateName,
+                        townBannerName,
+                        inspectionHeading,
                         hasTypeOfOccupancy,
                         hasPlumbingSection,
                         declarationText: clean(declLabel?.textContent),
@@ -4774,6 +5072,69 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                         signatureLabel: clean(sigLabel?.textContent),
                         paymentHeaders,
                     };
+
+                    if (layoutKind === "millville_residential") {
+                        printTemplateMeta.inspectionRows = Array.from(printRoot.querySelectorAll("#InspectionRecord tbody tr"))
+                            .map((tr) => clean(tr.querySelector("td")?.textContent))
+                            .filter((t) => t && !/^remarks\b/i.test(t));
+                        printTemplateMeta.approvalDepts = Array.from(printRoot.querySelectorAll("#FinalApproval tbody tr"))
+                            .map((tr) => clean(tr.querySelector("td")?.textContent))
+                            .filter(Boolean);
+                        const pegDiv = printRoot.querySelector("#PEGConDiv");
+                        printTemplateMeta.hasPEGContractor = Boolean(
+                            pegDiv && !pegDiv.classList.contains("display-none") && !pegDiv.closest(".display-none") && pegDiv.style.display !== "none"
+                        );
+                        const guarLbl = Array.from(printRoot.querySelectorAll("#cert-header label")).find((l) => /guaranty fund|MGL/i.test(l.textContent || ""));
+                        printTemplateMeta.guarantyNotice = clean(guarLbl?.textContent);
+                        printTemplateMeta.footerClauses = Array.from(printRoot.querySelectorAll("#cert-footer .fontprint"))
+                            .map((l) => clean(l.textContent))
+                            .filter(Boolean);
+                        const postLbl = Array.from(printRoot.querySelectorAll("#cert-footer label")).find((l) => /POST THIS CARD/i.test(l.textContent || ""));
+                        const botLbl = Array.from(printRoot.querySelectorAll("#cert-footer label")).find((l) => /pending appeal|proceeding at their own risk/i.test(l.textContent || ""));
+                        printTemplateMeta.streetPostNote = clean(postLbl?.textContent);
+                        printTemplateMeta.bottomNote = clean(botLbl?.textContent);
+                    } else if (layoutKind === "pembroke_building") {
+                        const normal = [];
+                        const bold = [];
+                        let inspectionLine = "";
+                        for (const lbl of Array.from(printRoot.querySelectorAll("label"))) {
+                            if (lbl.closest("#LeftSectionDiv, #RightSectionDiv, #hidebtns")) continue;
+                            const txt = clean(lbl.textContent);
+                            if (!txt) continue;
+                            if (/inspection line|\b\d{3}[-\s]\d{3}[-\s]\d{4}\b/i.test(txt)) {
+                                inspectionLine = txt;
+                            } else if (lbl.querySelector("b, strong") || lbl.closest(".text-center")) {
+                                bold.push(txt);
+                            } else {
+                                normal.push(txt);
+                            }
+                        }
+                        printTemplateMeta.noticeParagraphs = { normal, bold, inspectionLine };
+                    } else if (layoutKind === "sandwich_grid") {
+                        printTemplateMeta.appDetailsHeaders = Array.from(printRoot.querySelectorAll("#AppDetails th"))
+                            .map((th) => clean(th.textContent))
+                            .filter(Boolean);
+                        printTemplateMeta.leftGridRows = Array.from(printRoot.querySelectorAll("#permitinfo tbody tr"))
+                            .map((tr) => clean(tr.querySelector("td:first-child")?.textContent))
+                            .filter(Boolean);
+                        const amendEl = printRoot.querySelector("#amended_on");
+                        printTemplateMeta.hasAmendedOn = Boolean(amendEl && !amendEl.closest(".display-none"));
+                        const stmtEl = printRoot.querySelector("#InspectionStatement");
+                        printTemplateMeta.inspectionStatement = stmtEl && !stmtEl.closest(".display-none") ? clean(stmtEl.textContent) : "";
+                        const stEl = Array.from(printRoot.querySelectorAll("b, label")).find((e) => /POST THIS CARD/i.test(e.textContent || ""));
+                        printTemplateMeta.streetNote = clean(stEl?.textContent);
+                        printTemplateMeta.inspectionBoxes = Array.from(printRoot.querySelectorAll("#GDS > tbody > tr:first-child > td"))
+                            .map((td) => {
+                                const rows = Array.from(td.querySelectorAll("tr"));
+                                if (rows.length === 0) return null;
+                                const heading = clean(rows[0].textContent);
+                                const items = rows.slice(1).map((r) => clean(r.textContent).split(":")[0].trim()).filter(Boolean);
+                                return heading || items.length ? { heading, items } : null;
+                            })
+                            .filter(Boolean);
+                        printTemplateMeta.warningText = clean(printRoot.querySelector("#lbl_disclaimer")?.textContent);
+                        printTemplateMeta.footerNote = clean(printRoot.querySelector("#lbl_note")?.textContent);
+                    }
                 }
                 const inspOpts = Array.from(
                     document.querySelectorAll('#IssuePermit select[name*="Inspector"] option, #lidivIssuePermit select[name*="Inspector"] option, #InspectorNames option')
@@ -4796,14 +5157,103 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
                 };
             });
             await dismissAnyOpenModal();
-            issueInspectors = issueExtracted.inspectors;
+            return issueExtracted;
+        };
+
+        let issuePermit = null;
+        let issueInspectors = [];
+        const firstIssue = await extractIssuePermitFromRow();
+        if (firstIssue) {
+            issueInspectors = firstIssue.inspectors;
             issuePermit = {
-                printHtml: issueExtracted.printHtml,
-                printTemplateMeta: issueExtracted.printTemplateMeta,
-                inspectors: issueExtracted.inspectors,
-                requiredInspections: issueExtracted.requiredInspections,
-                permitPrefix: issueExtracted.permitPrefix || (rowPermitNum ? `${rowPermitNum}-` : ""),
+                printHtml: firstIssue.printHtml,
+                printTemplateMeta: firstIssue.printTemplateMeta,
+                inspectors: firstIssue.inspectors,
+                requiredInspections: firstIssue.requiredInspections,
+                permitPrefix: firstIssue.permitPrefix || (rowPermitNum ? `${rowPermitNum}-` : ""),
             };
+        }
+
+        // If row 0 had #Issue-Permit locked (e.g. Fee not paid), scan up to 4 more rows for an unlocked #PrintForm;
+        // if the selected permit type has no unlocked rows at all, fall back across the town's Permit Issued rows
+        // ONLY for printHtml / printTemplateMeta (preserving target permit's fees/sign-offs/inspections/checklist).
+        const closeTransactionsPanel = async () => {
+            await dismissAnyOpenModal();
+            const closeTrans = detailPage.locator('button.close-transaction, .close-transaction, #transaction-protlet button:has-text("Close"), #transportlet a:has-text("CLOSE"), #transportlet button:has-text("CLOSE"), a.btn:has-text("CLOSE")').first();
+            if (await closeTrans.isVisible().catch(() => false)) {
+                await closeTrans.click({ force: true }).catch(() => { });
+                await detailPage.waitForTimeout(400);
+            }
+        };
+
+        if (issuePermit && !issuePermit.printTemplateMeta?.hasPrintForm) {
+            const totalRows = Math.min(await detailPage.locator(eyeRowSelector).count(), 5);
+            for (let rowIdx = 1; rowIdx < totalRows; rowIdx++) {
+                await closeTransactionsPanel();
+                const nextEye = detailPage.locator(eyeRowSelector).nth(rowIdx);
+                if ((await nextEye.count()) === 0) break;
+                await nextEye.click({ timeout: 5000 }).catch(() => { });
+                await detailPage.locator("#transportlet .panel-heading.trans").first().waitFor({ state: "visible", timeout: 10000 }).catch(() => { });
+                await detailPage.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => { });
+                const retryIssue = await extractIssuePermitFromRow();
+                if (retryIssue?.printTemplateMeta?.hasPrintForm) {
+                    issueInspectors = Array.from(new Set([...issueInspectors, ...retryIssue.inspectors]));
+                    issuePermit = {
+                        printHtml: retryIssue.printHtml,
+                        printTemplateMeta: retryIssue.printTemplateMeta,
+                        inspectors: issueInspectors,
+                        requiredInspections: retryIssue.requiredInspections?.length ? retryIssue.requiredInspections : issuePermit.requiredInspections,
+                        permitPrefix: retryIssue.permitPrefix || issuePermit.permitPrefix,
+                    };
+                    break;
+                }
+            }
+        }
+
+        if (issuePermit && !issuePermit.printTemplateMeta?.hasPrintForm) {
+            await dismissAnyOpenModal();
+            await detailPage.goto(buildingHomeUrl, { waitUntil: "domcontentloaded", timeout: 25000 }).catch(() => { });
+            const resetAppType = detailPage.locator("#application_type").first();
+            await resetAppType.waitFor({ state: "visible", timeout: 10000 }).catch(() => { });
+            const resetStatus = detailPage.locator(".dataTables_scrollHead #application_status, #application_status").first();
+            await detailPage
+                .waitForFunction(
+                    () => Array.from(document.querySelectorAll(".dataTables_scrollHead #application_status option, #application_status option")).some((o) => Boolean(o.value && o.value.trim())),
+                    { timeout: 6000 }
+                )
+                .catch(() => { });
+            const fallbackStatusVal = matchedStatusOpt || await resetStatus
+                .evaluate((sel) => {
+                    const opts = Array.from(sel?.options || []);
+                    return opts.find((o) => /permit\s*issued/i.test(o.textContent || ""))?.value ?? "";
+                })
+                .catch(() => "");
+            if (fallbackStatusVal) {
+                await resetStatus.selectOption(fallbackStatusVal).catch(() => { });
+                await waitForDataTableReload();
+            }
+            const fallbackRows = Math.min(await detailPage.locator(eyeRowSelector).count(), 5);
+            for (let rowIdx = 0; rowIdx < fallbackRows; rowIdx++) {
+                await closeTransactionsPanel();
+                const nextEye = detailPage.locator(eyeRowSelector).nth(rowIdx);
+                if ((await nextEye.count()) === 0) break;
+                await nextEye.click({ timeout: 5000 }).catch(() => { });
+                await detailPage.locator("#transportlet .panel-heading.trans").first().waitFor({ state: "visible", timeout: 10000 }).catch(() => { });
+                await detailPage.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => { });
+                const crossIssue = await extractIssuePermitFromRow();
+                if (crossIssue?.printTemplateMeta?.hasPrintForm) {
+                    const crossMeta = { ...crossIssue.printTemplateMeta, isCrossPermitFallback: true };
+                    if (/\bresidential\b/i.test(crossMeta.permitTitle || "") && !/\bresidential\b/i.test(options.permitName || rawForm.heading || "")) {
+                        crossMeta.permitTitle = "";
+                    }
+                    issuePermit = {
+                        ...issuePermit,
+                        printHtml: crossIssue.printHtml,
+                        printTemplateMeta: crossMeta,
+                    };
+                    break;
+                }
+            }
         }
 
         if (inspections.length === 0 && issuePermit?.requiredInspections?.length) {
@@ -4814,17 +5264,36 @@ async function scrapeBackOfficeFromBuildingHome(page, rawForm, options = {}) {
             issuePermit.inspectors = mergedInspectors;
         }
 
+        const fallbackTownMeta = await detailPage.evaluate(() => {
+            const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+            const sealEl = document.querySelector('#town_seal, #LogoImg img, .header-logo img, img[src*="town_seal"], img[src*="logos/"]');
+            const rawSrc = sealEl?.getAttribute("src") || "";
+            const sealUrl = rawSrc && sealEl?.src && /^https?:/i.test(sealEl.src) ? sealEl.src : "";
+            const departmentLines = Array.from(document.querySelectorAll("#AddressDiv > div")).map((d) => clean(d.textContent)).filter(Boolean);
+            return { sealUrl, departmentLines };
+        }).catch(() => ({ sealUrl: "", departmentLines: [] }));
+
+        const townMeta = {
+            sealUrl: issuePermit?.printTemplateMeta?.sealUrl || issueCO?.sealUrl || fallbackTownMeta.sealUrl || "",
+            departmentLines: (issuePermit?.printTemplateMeta?.departmentLines?.length
+                ? issuePermit.printTemplateMeta.departmentLines
+                : issueCO?.departmentLines?.length
+                    ? issueCO.departmentLines
+                    : fallbackTownMeta.departmentLines) || [],
+        };
+
         const hasAmendmentPanel = (await detailPage.locator('#transportlet [id*="Amend" i], #transportlet [data-transaction-name*="Amend" i]').count()) > 0;
         const hasAmendment = Boolean(hasAmendmentInStatuses || hasAmendmentPanel);
         const hasCOStatus = Boolean(hasCOInStatuses || issueCO);
 
         console.log(
-            `[BackOffice] Scraped permit=${targetOptionValue}: depts=${signOffDepts.length}, checklist=${checklistItems.length}, fees=${feeItems.length}, issue=${Boolean(issuePermit)}, inspections=${inspections.length}, co=${issueCO?.controls?.length || 0}, amend=${hasAmendment}`
+            `[BackOffice] Scraped permit=${targetOptionValue}: depts=${signOffDepts.length}, checklist=${checklistItems.length}, fees=${feeItems.length}, issue=${Boolean(issuePermit)}(${issuePermit?.printTemplateMeta?.layoutKind || "none"}), inspections=${inspections.length}, co=${issueCO?.controls?.length || 0}, amend=${hasAmendment}`
         );
 
         return {
             sourceApplicationUrl: buildingHomeUrl,
             matchedPermitValue: targetOptionValue,
+            townMeta,
             signOffDepts,
             checklistItems,
             feeItems,
