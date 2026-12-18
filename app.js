@@ -12,16 +12,16 @@ const {
 } = require("./workflowExporter");
 require("dotenv").config({ path: path.join(__dirname, ".env"), override: true });
 const app = express();
-const PORT = 8000;
 
 app.use(cors({
-    origin: [
-        "https://ai-json-six.vercel.app",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000"
-    ],
-    credentials: true
+    origin: "https://ai-json-six.vercel.app",
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
 }));
+
+
+const PORT = 8000;
 
 app.use((req, res, next) => {
     if (req.headers["access-control-request-private-network"] === "true") {
