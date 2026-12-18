@@ -142,16 +142,23 @@ async function launchServerlessOrFallbackBrowser() {
 
     if (isServerless || (process.platform === "linux" && !fs.existsSync("/opt/google/chrome/chrome"))) {
         try {
-            const sparticuzChromium = require("@sparticuz/chromium");
-            const executablePath = await sparticuzChromium.executablePath();
+            const sparticuzMod = await import("@sparticuz/chromium");
+            const sparticuzChromium = sparticuzMod.default || sparticuzMod;
+            const localBin = path.join(__dirname, "node_modules", "@sparticuz", "chromium", "bin");
+            const binDir = fs.existsSync(localBin) ? localBin : undefined;
+            const executablePath = await sparticuzChromium.executablePath(process.env.CHROMIUM_BIN_URL || binDir);
+            const launchArgs = (sparticuzChromium.args || []).filter((a) => !/^--headless/i.test(a));
             const browser = await chromium.launch({
-                args: sparticuzChromium.args,
+                args: launchArgs,
                 executablePath,
                 headless: true,
             });
             const ctx = await browser.newContext();
             return { ctx, cleanupHandle: browser };
         } catch (err) {
+            if (isServerless) {
+                throw new Error(`Serverless Chromium failed: ${err.message}`);
+            }
             console.warn("Serverless Chromium launch failed, trying Playwright Chromium:", err.message);
         }
     }

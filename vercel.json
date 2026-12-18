@@ -9,7 +9,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 60,
-      "includeFiles": "{sample.json,workflowExporter.js,app.js,node_modules/@sparticuz/chromium/**}"
+      "includeFiles": "node_modules/@sparticuz/chromium/**"
     }
   }
 }
