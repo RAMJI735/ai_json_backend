@@ -1,7 +1,11 @@
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
-const OUTPUT_DIR = path.resolve(__dirname, "..", "exported_workflows");
+const OUTPUT_DIR =
+    process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+        ? path.join(os.tmpdir(), "exported_workflows")
+        : path.resolve(__dirname, "..", "exported_workflows");
 const SAMPLE_JSON_PATH = path.join(__dirname, "sample.json");
 
 const DB_MAPPING_BY_NAME = {

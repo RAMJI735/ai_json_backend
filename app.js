@@ -13,6 +13,7 @@ const {
 require("dotenv").config({ path: path.join(__dirname, ".env"), override: true });
 const app = express();
 const PORT = process.env.PORT || 8000;
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 const allowedOrigins = new Set([
     "https://ai-json-six.vercel.app",
@@ -117,29 +118,82 @@ function getProgressEntry(jobId) {
     }
 }
 
+async function launchServerlessOrFallbackBrowser() {
+    const cdpUrl = process.env.BROWSERLESS_CDP_URL || process.env.PLAYWRIGHT_CDP_URL;
+    if (cdpUrl) {
+        const browser = await chromium.connectOverCDP(cdpUrl);
+        const ctx = browser.contexts()[0] || (await browser.newContext());
+        return { ctx, cleanupHandle: browser };
+    }
+
+    const wsUrl = process.env.PLAYWRIGHT_WS_ENDPOINT;
+    if (wsUrl) {
+        const browser = await chromium.connect(wsUrl);
+        const ctx = await browser.newContext();
+        return { ctx, cleanupHandle: browser };
+    }
+
+    if (isServerless || (process.platform === "linux" && !fs.existsSync("/opt/google/chrome/chrome"))) {
+        try {
+            const sparticuzChromium = require("@sparticuz/chromium");
+            const executablePath = await sparticuzChromium.executablePath();
+            const browser = await chromium.launch({
+                args: sparticuzChromium.args,
+                executablePath,
+                headless: true,
+            });
+            const ctx = await browser.newContext();
+            return { ctx, cleanupHandle: browser };
+        } catch (err) {
+            console.warn("Serverless Chromium launch failed, trying Playwright Chromium:", err.message);
+        }
+    }
+
+    const browser = await chromium.launch({ headless: true });
+    const ctx = await browser.newContext();
+    return { ctx, cleanupHandle: browser };
+}
+
 async function getBrowserContext() {
     if (browserContext) return browserContext;
 
     if (!launchingPromise) {
         const profileDir = path.join(os.tmpdir(), "auto_compare-chrome-profile");
 
-        launchingPromise = chromium
-            .launchPersistentContext(profileDir, {
-                channel: "chrome",
-                headless: false,
-                ignoreDefaultArgs: ["--enable-automation"],
-                args: ["--disable-blink-features=AutomationControlled"],
-            })
-            .then((ctx) => {
+        launchingPromise = (async () => {
+            if (isServerless || process.env.BROWSERLESS_CDP_URL || process.env.PLAYWRIGHT_CDP_URL || process.env.PLAYWRIGHT_WS_ENDPOINT) {
+                const { ctx, cleanupHandle } = await launchServerlessOrFallbackBrowser();
+                browserContext = ctx;
+                cleanupHandle.on("disconnected", () => {
+                    browserContext = null;
+                });
+                return ctx;
+            }
+
+            try {
+                const ctx = await chromium.launchPersistentContext(profileDir, {
+                    channel: "chrome",
+                    headless: false,
+                    ignoreDefaultArgs: ["--enable-automation"],
+                    args: ["--disable-blink-features=AutomationControlled"],
+                });
                 browserContext = ctx;
                 ctx.on("close", () => {
                     browserContext = null;
                 });
                 return ctx;
-            })
-            .finally(() => {
-                launchingPromise = null;
-            });
+            } catch (err) {
+                console.warn("Local Chrome channel unavailable, falling back to headless Chromium:", err.message);
+                const { ctx, cleanupHandle } = await launchServerlessOrFallbackBrowser();
+                browserContext = ctx;
+                cleanupHandle.on("disconnected", () => {
+                    browserContext = null;
+                });
+                return ctx;
+            }
+        })().finally(() => {
+            launchingPromise = null;
+        });
     }
 
     return launchingPromise;
@@ -1160,69 +1214,75 @@ async function runExportJob(body, jobId) {
     const context = await getBrowserContext();
     let page = await context.newPage();
 
-    setProgress(jobId, 15, `Navigating to ${targetUrl}...`);
-    await page.goto(targetUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: 60000,
-    });
-
-    setProgress(jobId, 25, "Checking login...");
-    await performLogin(page, { username: body.username, password: body.password });
-
-    if (permitName) {
-        setProgress(jobId, 38, `Opening "${permitName}" form...`);
-        ({ activePage: page } = await clickPageTarget(page, permitName));
-    }
-
-    let result;
-    if (useAi) {
-        setProgress(jobId, 48, "Extracting HTML form sections...");
-        const chatModel = await createChatModel({ provider, model: modelName });
-        result = await generateWorkflowJsonWithAI(page, chatModel, {
-            permitName,
-            department,
-            workflowDescription,
-            desiredPrompt: prompt,
-            appStatus,
-            includeBackOffice,
-            onProgress: ({ phase, completedChunks, totalChunks, label }) => {
-                const pct = phase === "backoffice"
-                    ? 95
-                    : 50 + Math.round((completedChunks / Math.max(1, totalChunks)) * 43);
-                setProgress(jobId, pct, label);
-            },
+    try {
+        setProgress(jobId, 15, `Navigating to ${targetUrl}...`);
+        await page.goto(targetUrl, {
+            waitUntil: "domcontentloaded",
+            timeout: 60000,
         });
-    } else {
-        setProgress(jobId, 55, "Extracting workflow JSON (Fast - No AI)...");
-        result = await extractWorkflowJsonFromPage(page, {
-            permitName,
-            department,
-            workflowDescription,
-            appStatus,
-            includeBackOffice,
-            onProgress: ({ phase, label }) => {
-                const pct = phase === "backoffice" ? 80 : 55;
-                setProgress(jobId, pct, label);
-            },
-        });
+
+        setProgress(jobId, 25, "Checking login...");
+        await performLogin(page, { username: body.username, password: body.password });
+
+        if (permitName) {
+            setProgress(jobId, 38, `Opening "${permitName}" form...`);
+            ({ activePage: page } = await clickPageTarget(page, permitName));
+        }
+
+        let result;
+        if (useAi) {
+            setProgress(jobId, 48, "Extracting HTML form sections...");
+            const chatModel = await createChatModel({ provider, model: modelName });
+            result = await generateWorkflowJsonWithAI(page, chatModel, {
+                permitName,
+                department,
+                workflowDescription,
+                desiredPrompt: prompt,
+                appStatus,
+                includeBackOffice,
+                onProgress: ({ phase, completedChunks, totalChunks, label }) => {
+                    const pct = phase === "backoffice"
+                        ? 95
+                        : 50 + Math.round((completedChunks / Math.max(1, totalChunks)) * 43);
+                    setProgress(jobId, pct, label);
+                },
+            });
+        } else {
+            setProgress(jobId, 55, "Extracting workflow JSON (Fast - No AI)...");
+            result = await extractWorkflowJsonFromPage(page, {
+                permitName,
+                department,
+                workflowDescription,
+                appStatus,
+                includeBackOffice,
+                onProgress: ({ phase, label }) => {
+                    const pct = phase === "backoffice" ? 80 : 55;
+                    setProgress(jobId, pct, label);
+                },
+            });
+        }
+
+        const { workflowJson, meta } = result;
+        setProgress(jobId, 98, "Saving JSON file...");
+        const filePath = saveWorkflowJson(
+            workflowJson,
+            permitName || workflowJson.WorkflowDescription
+        );
+
+        const payload = {
+            success: true,
+            filePath,
+            meta,
+            workflowJson,
+        };
+        setProgress(jobId, 100, `Done (${meta.sectionCount} sections, ${meta.fieldCount} fields)`, "done", { result: payload });
+        console.log(`Exported workflow JSON (${meta.generatedBy}) -> ${filePath} (${meta.sectionCount} sections, ${meta.fieldCount} fields)`);
+        return payload;
+    } finally {
+        if (isServerless && page) {
+            await page.close().catch(() => { });
+        }
     }
-
-    const { workflowJson, meta } = result;
-    setProgress(jobId, 98, "Saving JSON file...");
-    const filePath = saveWorkflowJson(
-        workflowJson,
-        permitName || workflowJson.WorkflowDescription
-    );
-
-    const payload = {
-        success: true,
-        filePath,
-        meta,
-        workflowJson,
-    };
-    setProgress(jobId, 100, `Done (${meta.sectionCount} sections, ${meta.fieldCount} fields)`, "done", { result: payload });
-    console.log(`Exported workflow JSON (${meta.generatedBy}) -> ${filePath} (${meta.sectionCount} sections, ${meta.fieldCount} fields)`);
-    return payload;
 }
 
 async function runTestJob(body, jobId) {
@@ -1319,7 +1379,8 @@ async function runTestJob(body, jobId) {
 
 app.post("/export-json", async (req, res) => {
     const { jobId, async: runAsync } = req.body;
-    if (runAsync && jobId) {
+    // Serverless platforms freeze execution once a 202 response returns, so run synchronously on Vercel/Lambda
+    if (runAsync && jobId && !isServerless) {
         setProgress(jobId, 2, "Queued export job...");
         runExportJob(req.body, jobId).catch((err) => {
             setProgress(jobId, 100, `Failed: ${err.message}`, "failed", { error: err.message });
@@ -1343,7 +1404,7 @@ app.post("/export-json", async (req, res) => {
 
 app.post("/test", async (req, res) => {
     const { jobId, async: runAsync } = req.body;
-    if (runAsync && jobId) {
+    if (runAsync && jobId && !isServerless) {
         setProgress(jobId, 2, "Queued AI job...");
         runTestJob(req.body, jobId).catch((err) => {
             setProgress(jobId, 100, `Failed: ${err.message}`, "failed", { error: err.message });
@@ -1365,16 +1426,20 @@ app.post("/test", async (req, res) => {
     }
 });
 
-const server = app.listen(PORT, async () => {
-    console.log(`Server is running on port ${PORT}`);
-    const baseURL = (process.env.LM_STUDIO_BASE_URL || DEFAULT_LM_STUDIO_URL).replace(/\/+$/, "");
-    try {
-        const models = await fetchLmStudioModels(baseURL);
-        const ids = models.map((m) => m.id).join(", ") || "none loaded";
-        console.log(`LM Studio connected at ${baseURL} (models: ${ids})`);
-    } catch (err) {
-        console.warn(`LM Studio not connected at ${baseURL}: ${err.message}`);
-    }
-});
-server.requestTimeout = 0;
-server.headersTimeout = 0;
+if (!isServerless) {
+    const server = app.listen(PORT, async () => {
+        console.log(`Server is running on port ${PORT}`);
+        const baseURL = (process.env.LM_STUDIO_BASE_URL || DEFAULT_LM_STUDIO_URL).replace(/\/+$/, "");
+        try {
+            const models = await fetchLmStudioModels(baseURL);
+            const ids = models.map((m) => m.id).join(", ") || "none loaded";
+            console.log(`LM Studio connected at ${baseURL} (models: ${ids})`);
+        } catch (err) {
+            console.warn(`LM Studio not connected at ${baseURL}: ${err.message}`);
+        }
+    });
+    server.requestTimeout = 0;
+    server.headersTimeout = 0;
+}
+
+module.exports = app;
